@@ -7,8 +7,9 @@ import {
   Store, Sun, Wallet, X, type LucideIcon,
 } from "lucide-react";
 import {
-  createUserWithEmailAndPassword, onAuthStateChanged, signInWithEmailAndPassword,
-  signOut as firebaseSignOut, updateProfile, type Auth, type User,
+  createUserWithEmailAndPassword, getRedirectResult, GoogleAuthProvider, onAuthStateChanged,
+  signInWithEmailAndPassword, signInWithRedirect, signOut as firebaseSignOut, updateProfile,
+  type Auth, type User,
 } from "firebase/auth";
 import { domainInfo, domainNames, marketPrices, services as initialServices, type Domain, type Service } from "./data";
 import { firebaseAuth, isFirebaseConfigured } from "./firebase";
@@ -220,7 +221,7 @@ function App() {
 
   useEffect(() => {
     if (!firebaseAuth) return;
-    return onAuthStateChanged(firebaseAuth, (user) => {
+    const unsubscribe = onAuthStateChanged(firebaseAuth, (user) => {
       setAuthUser(user);
       setAuthRole("member");
       setAuthStatusError("");
@@ -229,6 +230,12 @@ function App() {
       setAuthStatusError(`Could not restore the sign-in session: ${error.message}`);
       setAuthReady(true);
     });
+    void getRedirectResult(firebaseAuth).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : "The Google sign-in redirect could not be completed.";
+      setAuthStatusError(`Google sign-in failed: ${message}`);
+      setAuthReady(true);
+    });
+    return unsubscribe;
   }, []);
 
   useEffect(() => {
@@ -1025,6 +1032,19 @@ function AuthPage({ auth, user, role, ready, statusError, onAuthenticated }: { a
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const signInWithGoogle = async () => {
+    if (!auth) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await signInWithRedirect(auth, new GoogleAuthProvider());
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Google sign-in could not be started.");
+      setBusy(false);
+    }
+  };
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!auth) return;
@@ -1080,6 +1100,8 @@ function AuthPage({ auth, user, role, ready, statusError, onAuthenticated }: { a
           {notice && <div className="auth-alert auth-notice" role="status">{notice}</div>}
           <button className="button button-primary" type="submit" disabled={!auth || busy || !ready}>{busy ? "Please wait…" : mode === "sign-in" ? "Sign in" : "Create member account"} <ArrowRight size={15} /></button>
         </form>
+        <div className="auth-divider"><span>or</span></div>
+        <button className="button button-outline auth-google" type="button" onClick={() => void signInWithGoogle()} disabled={!auth || busy || !ready}>{busy ? "Redirecting…" : "Continue with Google"}</button>
         <button className="auth-mode-toggle" type="button" onClick={() => { setMode((current) => current === "sign-in" ? "sign-up" : "sign-in"); setError(""); setNotice(""); }}>{mode === "sign-in" ? "New to OneHub? Create an account" : "Already have an account? Sign in"}</button>
       </>}
       <div className="auth-security"><ShieldCheck size={16} /><span>New accounts are members by default. Admin and provider roles require trusted server-side provisioning.</span></div>

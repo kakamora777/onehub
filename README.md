@@ -37,11 +37,13 @@ Bundled services, providers, prices, market data and availability are illustrati
 ## Enable account sign-in
 
 1. Create a project at [Firebase Console](https://console.firebase.google.com/) and add a **Web app** to it.
-2. In **Build → Authentication → Sign-in method**, enable **Email/Password**. Email verification is not required by the OneHub login flow.
+2. In **Build → Authentication → Sign-in method**, enable **Email/Password** and **Google**. For Google, choose a support email and save the provider. Email verification is not required by the OneHub login flow.
 3. In **Authentication → Settings → Authorized domains**, add `kakamora777.github.io` (and `localhost` for local development).
-4. Copy the Firebase web app's `apiKey`, `authDomain`, `projectId`, and `appId` into `.env.local` as `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID`.
+4. Copy the Firebase web app's `apiKey`, `authDomain`, `projectId`, and `appId` into `.env.local` as `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID`. These enable email and Google sign-in.
 5. In GitHub **Settings → Secrets and variables → Actions → Variables**, add those same four variable names and values, then deploy the GitHub Pages workflow.
 6. Open OneHub, create an account with an email address you control and a new password, then sign in. Firebase creates and signs in the member account directly; no SMTP step is needed.
+
+The login page also offers **Continue with Google**. Firebase handles the OAuth redirect and restores the result when the app returns. Google sign-in must be enabled in the Firebase Authentication provider settings, and the deployed domain must be authorized.
 
 Firebase web configuration values are intended to be present in client apps; protect accounts with Firebase Authentication and security rules for any future Firebase data. Existing Supabase auth users do not migrate automatically; create a new account through OneHub. Admin/provider roles are intentionally restricted until trusted server-side provisioning is implemented.
 
