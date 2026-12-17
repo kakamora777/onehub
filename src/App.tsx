@@ -19,6 +19,7 @@ type BudgetPlan = { income: string; categories: { housing: string; food: string;
 type DocumentItem = { id: string; name: string; category: string; size: number; dataUrl: string; added: string };
 type Profile = { name: string; email: string; phone: string; location: string; education: string; interests: string; language: string };
 type AssistantMode = "local" | "gemini";
+type AssistantCacheStatus = "hit" | "saved" | "not_saved" | "not_configured";
 type Theme = "light" | "dark";
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/+$/, "") ?? "";
 const supabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ?? "";
@@ -131,7 +132,7 @@ function App() {
   ], storageFailure);
   const [documents, setDocuments] = useLocalState<DocumentItem[]>("onehub:documents", [], storageFailure);
   const [profile, setProfile] = useLocalState<Profile>("onehub:profile", {
-    name: "Maya Sharma", email: "maya@example.com", phone: "", location: "Bengaluru, Karnataka",
+    name: "OneHub Member", email: "", phone: "", location: "Bengaluru, Karnataka",
     education: "Undergraduate · Engineering", interests: "Technology, scholarships, personal finance", language: "English",
   }, storageFailure);
   const [role, setRole] = useLocalState<Role>("onehub:role", "member", storageFailure);
@@ -148,6 +149,10 @@ function App() {
   const [assistantLoading, setAssistantLoading] = useState(false);
   const [assistantError, setAssistantError] = useState("");
   const [assistantMode, setAssistantMode] = useState<AssistantMode>("local");
+  const [assistantCacheStatus, setAssistantCacheStatus] = useState<AssistantCacheStatus>("not_configured");
+  const [searchSubmission, setSearchSubmission] = useState(0);
+  const handledSearchSubmission = useRef(0);
+  const assistantRequestId = useRef(0);
   const [emiPrincipal, setEmiPrincipal] = useState("500000");
   const [emiRate, setEmiRate] = useState("9.5");
   const [emiYears, setEmiYears] = useState("5");
@@ -163,7 +168,16 @@ function App() {
   const [newServiceCategory, setNewServiceCategory] = useState("Opportunity");
   const [toastTimer, setToastTimer] = useState<number | null>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
+  const [demoIdentityMigrated, setDemoIdentityMigrated] = useLocalState("onehub:migrations:generic-demo-identity", false, storageFailure);
   const [schemeGuideMigrated, setSchemeGuideMigrated] = useLocalState("onehub:migrations:agriculture-scheme-guide", false, storageFailure);
+
+  useEffect(() => {
+    if (demoIdentityMigrated) return;
+    if (profile.name === "Maya Sharma" && profile.email === "maya@example.com") {
+      setProfile((current) => ({ ...current, name: "OneHub Member", email: "" }));
+    }
+    setDemoIdentityMigrated(true);
+  }, [demoIdentityMigrated, profile.email, profile.name, setDemoIdentityMigrated, setProfile]);
 
   useEffect(() => {
     if (schemeGuideMigrated) return;
@@ -232,14 +246,30 @@ function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const runSearch = (event?: FormEvent) => {
-    event?.preventDefault();
-    setSubmittedQuery(query);
+  const submitSearch = (term: string) => {
+    const cleanQuery = term.trim();
+    assistantRequestId.current += 1;
+    setAssistantLoading(false);
+    setQuery(cleanQuery);
+    setSubmittedQuery(cleanQuery);
     setDomainFilter("All domains");
     setCategoryFilter("All categories");
+    setLocationFilter("");
+    setMaxPrice("");
+    setAssistantAsked(false);
+    setAssistantAnswer("");
+    setAssistantServiceIds([]);
+    setAssistantError("");
+    setAssistantCacheStatus("not_configured");
+    setSearchSubmission((current) => current + 1);
     setPage("Search results");
     setMobileNav(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const runSearch = (event?: FormEvent) => {
+    event?.preventDefault();
+    submitSearch(query);
   };
 
   const exploreFeature = (domain: Domain, category: string) => {
@@ -374,12 +404,14 @@ function App() {
   };
 
   const askAssistant = async (message: string) => {
+    const requestId = ++assistantRequestId.current;
     const cleanMessage = message.trim();
     setAssistantPrompt(cleanMessage);
     setAssistantAsked(true);
     setAssistantError("");
     setAssistantAnswer("");
     setAssistantServiceIds([]);
+    setAssistantCacheStatus("not_configured");
     if (!cleanMessage) {
       setAssistantError("Enter a question to get started.");
       return;
@@ -391,6 +423,7 @@ function App() {
     if (!supabaseUrl || !supabasePublishableKey) {
       setAssistantMode("local");
       setAssistantAnswer("Gemini is not configured for this deployment yet. Showing locally matched sample listings only.");
+      setAssistantCacheStatus("not_configured");
       return;
     }
 
@@ -417,30 +450,42 @@ function App() {
       if (!result || typeof result !== "object" || !("answer" in result) || typeof result.answer !== "string" || !("serviceIds" in result) || !Array.isArray(result.serviceIds)) {
         throw new Error("The assistant returned an unexpected response. Try again in a moment.");
       }
+      if (requestId !== assistantRequestId.current) return;
       const allowedIds = new Set(visibleServices.map((service) => service.id));
       setAssistantAnswer(result.answer);
       setAssistantServiceIds(result.serviceIds.filter((id): id is string => typeof id === "string" && allowedIds.has(id)).slice(0, 3));
+      const cacheStatus = "cacheStatus" in result ? result.cacheStatus : undefined;
+      setAssistantCacheStatus(cacheStatus === "hit" || cacheStatus === "saved" || cacheStatus === "not_configured" ? cacheStatus : "not_saved");
       setAssistantMode("gemini");
     } catch (error) {
+      if (requestId !== assistantRequestId.current) return;
       setAssistantMode("gemini");
       setAssistantError(error instanceof Error ? error.message : "The assistant request failed. Try again.");
     } finally {
-      setAssistantLoading(false);
+      if (requestId === assistantRequestId.current) setAssistantLoading(false);
     }
   };
 
+  useEffect(() => {
+    if (page !== "Search results" || searchSubmission === handledSearchSubmission.current) return;
+    handledSearchSubmission.current = searchSubmission;
+    if (submittedQuery && searchResults.length === 0) {
+      void askAssistant(submittedQuery);
+    }
+  }, [askAssistant, page, searchResults.length, searchSubmission, submittedQuery]);
+
   const appContent = () => {
-    if (page === "Overview") return <Overview profile={profile} services={visibleServices} savedCount={saved.length} applications={applications} bookings={bookings} onNavigate={navigate} onExplore={(term) => { setQuery(term); setSubmittedQuery(term); setPage("Search results"); }} onService={(service) => setDialog({ service, type: "details" })} saved={saved} onToggleSaved={toggleSaved} />;
+    if (page === "Overview") return <Overview profile={profile} services={visibleServices} savedCount={saved.length} applications={applications} bookings={bookings} onNavigate={navigate} onExplore={submitSearch} onService={(service) => setDialog({ service, type: "details" })} saved={saved} onToggleSaved={toggleSaved} />;
     if (page === "Explore Domains") return <ExploreDomains services={visibleServices} onNavigate={navigate} />;
     if (domainNames.includes(page as Domain)) return <DomainPage domain={page as Domain} items={visibleServices.filter((service) => service.domain === page)} onService={(service) => setDialog({ service, type: "details" })} onFeatureSearch={exploreFeature} emi={{ emiPrincipal, emiRate, emiYears, setEmiPrincipal, setEmiRate, setEmiYears, emi, totalPayment }} budget={budget} setBudget={setBudget} marketFilter={marketFilter} setMarketFilter={setMarketFilter} saved={saved} onToggleSaved={toggleSaved} />;
-    if (page === "Search results") return <SearchPage results={searchResults} categories={[...new Set(visibleServices.map((service) => service.category))].sort()} query={submittedQuery} domainFilter={domainFilter} setDomainFilter={setDomainFilter} categoryFilter={categoryFilter} setCategoryFilter={setCategoryFilter} locationFilter={locationFilter} setLocationFilter={setLocationFilter} maxPrice={maxPrice} setMaxPrice={setMaxPrice} onService={(service) => setDialog({ service, type: "details" })} saved={saved} onToggleSaved={toggleSaved} />;
+    if (page === "Search results") return <SearchPage results={searchResults} categories={[...new Set(visibleServices.map((service) => service.category))].sort()} query={submittedQuery} domainFilter={domainFilter} setDomainFilter={setDomainFilter} categoryFilter={categoryFilter} setCategoryFilter={setCategoryFilter} locationFilter={locationFilter} setLocationFilter={setLocationFilter} maxPrice={maxPrice} setMaxPrice={setMaxPrice} onService={(service) => setDialog({ service, type: "details" })} saved={saved} onToggleSaved={toggleSaved} assistantAsked={assistantAsked} assistantAnswer={assistantAnswer} assistantServiceIds={assistantServiceIds} assistantLoading={assistantLoading} assistantError={assistantError} assistantMode={assistantMode} assistantCacheStatus={assistantCacheStatus} items={visibleServices} onAssistantOpen={() => navigate("AI Assistant")} />;
     if (page === "Saved Services") return <CollectionPage title="Saved services" description="Your shortlist across every OneHub domain." items={visibleServices.filter((service) => saved.includes(service.id))} empty="Services you save will show up here." onService={(service) => setDialog({ service, type: "details" })} saved={saved} onToggleSaved={toggleSaved} />;
     if (page === "My Applications") return <ApplicationsPage applications={applications} onRemove={(id) => { setApplications((current) => current.filter((app) => app.id !== id)); notify("Draft removed."); }} />;
     if (page === "My Bookings") return <BookingsPage bookings={bookings} onCancel={(id) => { setBookings((current) => current.map((booking) => booking.id === id ? { ...booking, status: "Cancellation requested" } : booking)); notify("Cancellation request saved. Contact the provider directly to confirm."); }} />;
     if (page === "My Transactions") return <TransactionsPage />;
     if (page === "Notifications") return <NotificationsPage />;
     if (page === "My Documents") return <DocumentsPage documents={documents} uploadRef={uploadRef} onDelete={(id) => { setDocuments((current) => current.filter((document) => document.id !== id)); notify("Document deleted from this browser."); }} />;
-    if (page === "AI Assistant") return <AssistantPage profileName={profile.name.split(" ")[0]} prompt={assistantPrompt} setPrompt={setAssistantPrompt} asked={assistantAsked} answer={assistantAnswer} serviceIds={assistantServiceIds} loading={assistantLoading} error={assistantError} mode={assistantMode} geminiConfigured={Boolean(supabaseUrl && supabasePublishableKey)} onAsk={askAssistant} items={visibleServices} onService={(service) => setDialog({ service, type: "details" })} />;
+    if (page === "AI Assistant") return <AssistantPage profileName={profile.name.split(" ")[0]} prompt={assistantPrompt} setPrompt={setAssistantPrompt} asked={assistantAsked} answer={assistantAnswer} serviceIds={assistantServiceIds} loading={assistantLoading} error={assistantError} mode={assistantMode} cacheStatus={assistantCacheStatus} geminiConfigured={Boolean(supabaseUrl && supabasePublishableKey)} onAsk={askAssistant} items={visibleServices} onService={(service) => setDialog({ service, type: "details" })} />;
     if (page === "Settings") return <SettingsPage profile={profile} role={role} setRole={(nextRole) => { setRole(nextRole); notify(`Demo view switched to ${nextRole}. This is not a permission boundary.`); }} theme={theme} onThemeChange={setTheme} onSubmit={submitProfile} onNavigate={navigate} />;
     if (page === "Admin dashboard") return <AdminPage services={allServices} onApprove={approveService} onDelete={(id) => { setAllServices((current) => current.filter((service) => service.id !== id)); notify("Listing removed from the demo directory."); }} onServiceCreate={(event) => addService(event, false)} values={{ newServiceName, setNewServiceName, newServiceDomain, setNewServiceDomain, newServiceDescription, setNewServiceDescription, newServicePrice, setNewServicePrice, newServiceCategory, setNewServiceCategory }} />;
     if (page === "Provider dashboard") return <ProviderPage services={allServices.filter((service) => service.provider === `${profile.name} · provider`)} onServiceCreate={(event) => addService(event, true)} values={{ newServiceName, setNewServiceName, newServiceDomain, setNewServiceDomain, newServiceDescription, setNewServiceDescription, newServicePrice, setNewServicePrice, newServiceCategory, setNewServiceCategory }} />;
@@ -483,7 +528,7 @@ function App() {
           <div className="breadcrumb"><span>Workspace</span><ChevronRight size={15} /><strong>{page}</strong></div>
           <form className="top-search" onSubmit={runSearch}>
             <Search size={17} />
-            <input aria-label="Search all services" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search scholarships, doctors, services..." />
+            <input aria-label="Search all services" title="Unmatched searches may be sent to AI and cached. Avoid personal details." value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search services or ask a question..." />
             <kbd>⌘ K</kbd>
           </form>
           <div className="top-actions">
@@ -529,7 +574,7 @@ function Overview({ profile, services, savedCount, applications, bookings, onNav
       <div className="hero-copy"><div className="hero-kicker"><span className="sparkle">✳</span> YOUR WORLD, IN ONE PLACE</div><h1>Everything important.<br /><span>One connected experience.</span></h1><p>Discover services, opportunities, information, and tools across multiple domains through one intelligent platform.</p>
         <form className="hero-search" onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); onExplore(String(data.get("hero-query") || "")); }}>
           <Search size={19} /><input name="hero-query" placeholder="What are you looking for today?" aria-label="Search OneHub" /><button type="submit">Search <ArrowRight size={16} /></button>
-        </form><div className="hero-hints"><span>Try</span>{["engineering scholarships", "affordable checkups", "student loans"].map((item) => <button key={item} onClick={() => onExplore(item)}>{item}</button>)}</div>
+        </form><div className="hero-hints"><span>Try</span>{["engineering scholarships", "affordable checkups", "student loans"].map((item) => <button key={item} onClick={() => onExplore(item)}>{item}</button>)}</div><p className="hero-search-note">When configured, unmatched searches may be sent to AI and the answer saved in a shared cache. The original query is not stored; avoid personal details.</p>
       </div>
       <div className="hero-art" aria-hidden="true"><div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" /><div className="hero-center"><span>one</span><small>connected</small></div><div className="orbit-node node-education"><GraduationCap size={19} /></div><div className="orbit-node node-finance"><Wallet size={19} /></div><div className="orbit-node node-health"><HeartPulse size={19} /></div><div className="orbit-node node-agri"><Sprout size={19} /></div><div className="hero-spark spark-one">✦</div><div className="hero-spark spark-two">✧</div></div>
       <div className="hero-footnote"><span><Check size={14} /> One place to explore</span><span><Check size={14} /> You stay in control</span><span><Check size={14} /> Clear about what’s verified</span></div>
@@ -633,14 +678,24 @@ function BudgetPlanner({ budget, setBudget }: { budget: BudgetPlan; setBudget: (
   </section>;
 }
 
-function SearchPage({ results, categories, query, domainFilter, setDomainFilter, categoryFilter, setCategoryFilter, locationFilter, setLocationFilter, maxPrice, setMaxPrice, onService, saved, onToggleSaved }: {
+function assistantCacheMessage(status: AssistantCacheStatus) {
+  if (status === "hit") return "Loaded from OneHub’s shared answer cache.";
+  if (status === "saved") return "Saved in OneHub’s shared answer cache for future searches.";
+  if (status === "not_saved") return "Generated, but not saved to the shared cache.";
+  return "Only sample listings are available until Gemini is configured.";
+}
+
+function SearchPage({ results, categories, query, domainFilter, setDomainFilter, categoryFilter, setCategoryFilter, locationFilter, setLocationFilter, maxPrice, setMaxPrice, onService, saved, onToggleSaved, assistantAsked, assistantAnswer, assistantServiceIds, assistantLoading, assistantError, assistantMode, assistantCacheStatus, items, onAssistantOpen }: {
   results: Service[]; query: string; domainFilter: string; setDomainFilter: (value: string) => void;
   categories: string[];
   categoryFilter: string; setCategoryFilter: (value: string) => void; locationFilter: string; setLocationFilter: (value: string) => void;
   maxPrice: string; setMaxPrice: (value: string) => void; onService: (service: Service) => void;
   saved: string[]; onToggleSaved: (id: string) => void;
+  assistantAsked: boolean; assistantAnswer: string; assistantServiceIds: string[]; assistantLoading: boolean; assistantError: string;
+  assistantMode: AssistantMode; assistantCacheStatus: AssistantCacheStatus; items: Service[]; onAssistantOpen: () => void;
 }) {
-  return <><PageHeading eyebrow="UNIVERSAL SEARCH" title={query ? `Results for “${query}”` : "Discover services"} description="Search across education, finance, healthcare and agriculture. Listings include source and availability context." />
+  const assistantServices = items.filter((service) => assistantServiceIds.includes(service.id));
+  return <><PageHeading eyebrow="UNIVERSAL SEARCH" title={query ? `Results for “${query}”` : "Discover services"} description="Search across education, finance, healthcare and agriculture. When there is no sample match, OneHub can ask its AI assistant for a general answer." />
     <div className="search-layout"><aside className="filter-card"><div className="filter-title"><Filter size={17} /><strong>Filters</strong><button className="text-button" onClick={() => { setDomainFilter("All domains"); setCategoryFilter("All categories"); setLocationFilter(""); setMaxPrice(""); }}>Clear</button></div>
       <label>Domain<select value={domainFilter} onChange={(event) => setDomainFilter(event.target.value)}><option>All domains</option>{domainNames.map((name) => <option key={name}>{name}</option>)}</select></label>
       <label>Category<select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option>All categories</option>{categories.map((name) => <option key={name}>{name}</option>)}</select></label>
@@ -648,7 +703,7 @@ function SearchPage({ results, categories, query, domainFilter, setDomainFilter,
       <label>Maximum listed price<div className="input-prefix"><span>₹</span><input type="number" min="0" value={maxPrice} onChange={(event) => setMaxPrice(event.target.value)} placeholder="Any price" /></div></label>
       <div className="filter-disclaimer"><ShieldCheck size={15} /> Sample records are not verified offers.</div>
     </aside><div><div className="results-top"><span><strong>{results.length}</strong> results</span><div><SlidersHorizontal size={15} /> Most relevant</div></div>
-      {results.length ? <div className="results-list">{results.map((service) => <ServiceCard key={service.id} service={service} onOpen={onService} horizontal saved={saved.includes(service.id)} onToggleSaved={onToggleSaved} />)}</div> : <EmptyState title="No matches yet" body="Try a different search or clear one of your filters." />}</div></div>
+      {results.length ? <div className="results-list">{results.map((service) => <ServiceCard key={service.id} service={service} onOpen={onService} horizontal saved={saved.includes(service.id)} onToggleSaved={onToggleSaved} />)}</div> : assistantAsked ? <section className="content-card search-ai-answer"><div className="eyebrow">ONEHUB AI ASSISTANT</div><h2>{assistantLoading ? "Looking for an answer…" : assistantError ? "Couldn’t complete that search" : "Here’s a starting point"}</h2><p>{assistantLoading ? assistantMode === "gemini" ? "Checking for a saved answer, then asking Gemini if needed." : "Checking the local sample directory." : assistantError || assistantAnswer}</p>{!assistantLoading && !assistantError && <><span className="search-ai-source">{assistantMode === "gemini" ? `AI-generated · ${assistantCacheMessage(assistantCacheStatus)}` : assistantCacheMessage(assistantCacheStatus)}</span>{assistantServices.length > 0 && <div className="assistant-results">{assistantServices.map((service) => <button key={service.id} onClick={() => onService(service)}><span className={`mini-row-icon ${domainClass[service.domain]}`}><Icon name={service.icon} size={16} /></span><span><strong>{service.name}</strong><small>{service.domain} · {service.provider}</small></span><ArrowRight size={15} /></button>)}</div>}</>}{assistantMode === "local" && !assistantLoading && <button className="button button-outline search-ai-followup" onClick={onAssistantOpen}>Open OneHub Assistant <ArrowRight size={15} /></button>}</section> : <EmptyState title="No matches yet" body="Try a different search or clear one of your filters." />}</div></div>
   </>;
 }
 
@@ -703,9 +758,9 @@ function DocumentsPage({ documents, uploadRef, onDelete }: { documents: Document
   </>;
 }
 
-function AssistantPage({ profileName, prompt, setPrompt, asked, answer, serviceIds, loading, error, mode, geminiConfigured, onAsk, items, onService }: {
+function AssistantPage({ profileName, prompt, setPrompt, asked, answer, serviceIds, loading, error, mode, cacheStatus, geminiConfigured, onAsk, items, onService }: {
   profileName: string; prompt: string; setPrompt: (value: string) => void; asked: boolean; answer: string;
-  serviceIds: string[]; loading: boolean; error: string; mode: AssistantMode; geminiConfigured: boolean;
+  serviceIds: string[]; loading: boolean; error: string; mode: AssistantMode; cacheStatus: AssistantCacheStatus; geminiConfigured: boolean;
   onAsk: (message: string) => void; items: Service[]; onService: (service: Service) => void;
 }) {
   const effectivePrompt = prompt || "engineering student scholarships";
@@ -717,11 +772,11 @@ function AssistantPage({ profileName, prompt, setPrompt, asked, answer, serviceI
     return { service, score };
   }).filter((result) => result.score > 0).sort((a, b) => b.score - a.score).slice(0, 3).map((result) => result.service);
   const recommendations = mode === "gemini" ? items.filter((service) => serviceIds.includes(service.id)) : suggestions;
-  return <><PageHeading eyebrow="ONEHUB GUIDE" title="How can I help you explore?" description="A guided discovery demo that helps you find relevant pages and listings. It does not provide verified eligibility or professional advice." />
+  return <><PageHeading eyebrow="ONEHUB GUIDE" title="How can I help you explore?" description="Ask about services or general topics. Gemini can help with new questions when configured; it does not provide verified eligibility or professional advice." />
     <div className="assistant-layout"><div className="assistant-chat content-card"><div className="assistant-brand"><div className="assistant-avatar"><MessageCircle size={20} /></div><div><strong>OneHub guide</strong><span>{geminiConfigured ? "Gemini via Supabase Edge Function" : "Local sample mode · configure Gemini to enable AI"}</span></div><span className={`assistant-mode ${geminiConfigured ? "mode-configured" : ""}`}>{geminiConfigured ? "Gemini" : "Local demo"}</span></div><div className="assistant-message"><div className="assistant-avatar assistant-avatar-small"><MessageCircle size={15} /></div><div><p>Hi {profileName}, I can help you find services and navigate OneHub. What are you looking for?</p><span>OneHub guide · {geminiConfigured ? "Gemini integration" : "sample assistant"}</span></div></div>
-      {asked && <><div className="user-message">{effectivePrompt}</div><div className="assistant-message"><div className="assistant-avatar assistant-avatar-small"><MessageCircle size={15} /></div><div className={error ? "assistant-error-message" : ""}><p>{loading ? "Gemini is preparing a response…" : error || answer || (recommendations.length ? "These sample listings may be relevant. Confirm details with the official provider." : "I couldn't find a close match in the sample directory. Try universal search or browse a domain.")}</p><span>{error ? "Request failed · no AI response was generated" : mode === "gemini" ? "AI-generated · verify details with official sources" : "Local directory match · sample data only"}</span>{!loading && !error && recommendations.length > 0 && <div className="assistant-results">{recommendations.map((service) => <button key={service.id} onClick={() => onService(service)}><span className={`mini-row-icon ${domainClass[service.domain]}`}><Icon name={service.icon} size={16} /></span><span><strong>{service.name}</strong><small>{service.domain} · {service.provider}</small></span><ArrowRight size={15} /></button>)}</div>}</div></div></>}
+      {asked && <><div className="user-message">{effectivePrompt}</div><div className="assistant-message"><div className="assistant-avatar assistant-avatar-small"><MessageCircle size={15} /></div><div className={error ? "assistant-error-message" : ""}><p>{loading ? "Checking the shared cache, then asking Gemini…" : error || answer || (recommendations.length ? "These sample listings may be relevant. Confirm details with the official provider." : "I couldn't find a close match in the sample directory. Try universal search or browse a domain.")}</p><span>{error ? "Request failed · no AI response was generated" : mode === "gemini" ? `AI-generated · ${assistantCacheMessage(cacheStatus)} · verify official details` : "Local directory match · sample data only"}</span>{!loading && !error && recommendations.length > 0 && <div className="assistant-results">{recommendations.map((service) => <button key={service.id} onClick={() => onService(service)}><span className={`mini-row-icon ${domainClass[service.domain]}`}><Icon name={service.icon} size={16} /></span><span><strong>{service.name}</strong><small>{service.domain} · {service.provider}</small></span><ArrowRight size={15} /></button>)}</div>}</div></div></>}
       <form className="assistant-input" onSubmit={(event) => { event.preventDefault(); void onAsk(prompt); }}><input value={prompt} maxLength={1500} onChange={(event) => setPrompt(event.target.value)} placeholder="Ask about services, scholarships, or how to get started..." aria-label="Message the OneHub discovery assistant" /><button aria-label="Send message" type="submit" disabled={loading}><ArrowRight size={17} /></button></form><div className="assistant-disclaimer">AI can be wrong. Do not use for medical diagnosis or financial decisions; verify official information.</div></div>
-      <aside className="assistant-side"><div className="content-card"><div className="eyebrow">TRY ASKING</div>{["I'm an engineering student. What can I explore?", "Show me affordable checkup listings", "How do I compare education loans?"].map((item) => <button key={item} onClick={() => onAsk(item)} disabled={loading}>{item}<ArrowUpRight size={15} /></button>)}</div><div className="assistant-trust"><ShieldCheck size={19} /><strong>Grounded, careful discovery</strong><span>Gemini receives only your question and public sample listings—never profile or document data. Always verify provider and official-source details.</span></div></aside></div>
+      <aside className="assistant-side"><div className="content-card"><div className="eyebrow">TRY ASKING</div>{["I'm an engineering student. What can I explore?", "Show me affordable checkup listings", "How do I compare education loans?"].map((item) => <button key={item} onClick={() => onAsk(item)} disabled={loading}>{item}<ArrowUpRight size={15} /></button>)}</div><div className="assistant-trust"><ShieldCheck size={19} /><strong>Grounded, careful discovery</strong><span>When configured, Gemini receives your question and public sample listings, never your profile or documents. The database stores a hash and answer, not the original query. Avoid personal details; verify official sources.</span></div></aside></div>
   </>;
 }
 function SettingsPage({ profile, role, setRole, theme, onThemeChange, onSubmit, onNavigate }: { profile: Profile; role: Role; setRole: (role: Role) => void; theme: Theme; onThemeChange: (theme: Theme) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onNavigate: (page: AppPage) => void }) {

@@ -15,12 +15,12 @@ Create a production build with `npm run build`; preview it with `npm run preview
 
 ## What works in this MVP
 
-- Responsive overview, domain pages, sidebar navigation and cross-domain search with common-query aliases plus domain, category, location and maximum-price filters.
+- Responsive overview, domain pages, sidebar navigation and cross-domain search with common-query aliases plus domain, category, location and maximum-price filters. Searches without a sample match can fall through to the AI assistant.
 - Light mode by default, with a persistent black-and-purple dark theme available in the header and Settings.
 - Demo profile editing, service shortlisting, draft education applications, appointment requests, cancellation requests, notifications and sample transaction states.
 - Education opportunity discovery, a saved monthly budget planner, working EMI calculator, healthcare provider discovery and crop/market-filtered sample agriculture prices.
 - Sample agriculture scheme guidance, clearly labeled as unverified navigation information rather than an application or official offer.
-- A guided discovery assistant with local sample matching by default and an optional Gemini integration through a Supabase Edge Function.
+- A guided discovery assistant with local sample matching by default and an optional Gemini integration through a Supabase Edge Function. With the cache migration applied, generated answers can be reused for 30 days; only a hash and answer are stored, not the original query text.
 - Local provider submissions and admin moderation/listing management, including the pending-review visibility rule.
 - Document selection, preview and deletion using this browser's local storage.
 - Browser persistence for demo profile, role, saved services, drafts, bookings, custom listings and documents.
@@ -37,16 +37,17 @@ The assistant calls Gemini only through `supabase/functions/assistant`; the Gemi
 
 1. Create a Supabase project and a Gemini API key in Google AI Studio. Do not commit the Gemini key or add it to a `VITE_` variable.
 2. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` using the project's public URL and default publishable API key.
-3. Configure the Edge Function secrets for the origins you will actually serve:
+3. Apply the migrations with `supabase db push` so the private `assistant_query_cache` table exists before deploying the function.
+4. Configure the Edge Function secrets for the origins you will actually serve:
 
    ```bash
    supabase secrets set GEMINI_API_KEY=your-server-side-key GEMINI_MODEL=gemini-4-neon APP_ALLOWED_ORIGINS=http://localhost:5173,https://your-domain.example
    supabase functions deploy assistant
    ```
 
-4. Restart `npm run dev`. The AI Assistant page shows Gemini errors rather than silently presenting a local response when a configured request fails.
+5. Restart `npm run dev`. When a search has no local match, OneHub can show a Gemini response. If Supabase/Gemini is not configured, it stays in local sample mode.
 
-The Edge Function checks the request method, origin, prompt length and payload size, validates catalog records, constrains generated service IDs to the supplied catalog, and uses a server-side timeout. It uses Supabase's `publishable` auth mode with `verify_jwt = false` because publishable API keys are not user JWTs; this requires the default publishable API key, **not** a signed-in user. For a public launch, add effective per-user/IP rate limits, usage quotas/alerts, abuse controls and a real authentication policy (for example, require a Supabase user JWT); configure Supabase/Google billing limits and review privacy/retention requirements. Model instructions and filters reduce risk but do not guarantee factual answers.
+The Edge Function checks the request method, origin, prompt length and payload size, validates catalog records, constrains generated service IDs to the supplied catalog, and uses server-side timeouts. Cache reads and writes use the Edge Function's server-side service role; browser clients cannot read the cache. The query text is hashed with the sample catalog and model before lookup, and is never written to the database. Entries expire after 30 days; obvious personal identifiers are not cached. The function uses Supabase's `publishable` auth mode with `verify_jwt = false` because publishable API keys are not user JWTs; this requires the default publishable API key, **not** a signed-in user. Avoid entering personal or sensitive details: the prompt is sent to Gemini, and model answers can be wrong or incomplete. For a public launch, add effective per-user/IP rate limits, usage quotas/alerts, abuse controls and a real authentication policy (for example, require a Supabase user JWT); configure Supabase/Google billing limits and review privacy/retention requirements.
 
 ## Launch the web app
 
