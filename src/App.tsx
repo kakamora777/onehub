@@ -6,9 +6,12 @@ import {
   Menu, MessageCircle, Moon, Search, Settings, ShieldCheck, SlidersHorizontal, Sprout, Stethoscope,
   Store, Sun, Wallet, X, type LucideIcon,
 } from "lucide-react";
-import type { SupabaseClient, User } from "@supabase/supabase-js";
+import {
+  createUserWithEmailAndPassword, onAuthStateChanged, signInWithEmailAndPassword,
+  signOut as firebaseSignOut, updateProfile, type Auth, type User,
+} from "firebase/auth";
 import { domainInfo, domainNames, marketPrices, services as initialServices, type Domain, type Service } from "./data";
-import { isSupabaseConfigured, supabaseClient } from "./supabase";
+import { firebaseAuth, isFirebaseConfigured } from "./firebase";
 
 type AppPage =
   | "Overview" | "Explore Domains" | Domain | "My Applications" | "My Bookings"
@@ -23,8 +26,8 @@ type Profile = { name: string; email: string; phone: string; location: string; e
 type AssistantMode = "local" | "gemini";
 type AssistantCacheStatus = "hit" | "saved" | "not_saved" | "not_configured";
 type Theme = "light" | "dark";
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/+$/, "") ?? "";
-const supabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ?? "";
+const assistantSupabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/+$/, "") ?? "";
+const assistantSupabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ?? "";
 
 const iconMap: Record<string, LucideIcon> = {
   award: Award, book: BookOpen, briefcase: BriefcaseBusiness, clipboard: ClipboardCheck,
@@ -153,12 +156,10 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
 function App() {
   const [page, setPage] = useState<AppPage>("Sign in");
   const [authUser, setAuthUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
+  const [authReady, setAuthReady] = useState(!isFirebaseConfigured);
   const [authRole, setAuthRole] = useState<Role>("member");
-  const [authRoleLoading, setAuthRoleLoading] = useState(false);
-  const [authProfileError, setAuthProfileError] = useState("");
   const [authStatusError, setAuthStatusError] = useState("");
-  const storageScope = authUser ? `account:${authUser.id}` : "guest";
+  const storageScope = authUser ? `account:${authUser.uid}` : "guest";
   const [storageError, setStorageError] = useState(false);
   const storageFailure = useCallback(() => setStorageError(true), []);
   const [mobileNav, setMobileNav] = useState(false);
@@ -218,28 +219,16 @@ function App() {
   const activeRole = authUser ? authRole : role;
 
   useEffect(() => {
-    if (!supabaseClient) return;
-    let active = true;
-    const { data: { subscription } } = supabaseClient.auth.onAuthStateChange((_event, session) => {
-      if (!active) return;
-      setAuthUser(session?.user ?? null);
+    if (!firebaseAuth) return;
+    return onAuthStateChanged(firebaseAuth, (user) => {
+      setAuthUser(user);
       setAuthRole("member");
       setAuthStatusError("");
-    });
-    void supabaseClient.auth.getSession().then(({ data, error }) => {
-      if (!active) return;
-      setAuthUser(data.session?.user ?? null);
-      if (error) setAuthStatusError(`Could not restore the sign-in session: ${error.message}`);
       setAuthReady(true);
-    }).catch((error: unknown) => {
-      if (!active) return;
-      setAuthStatusError(`Could not restore the sign-in session: ${error instanceof Error ? error.message : "request failed"}`);
+    }, (error) => {
+      setAuthStatusError(`Could not restore the sign-in session: ${error.message}`);
       setAuthReady(true);
     });
-    return () => {
-      active = false;
-      subscription.unsubscribe();
-    };
   }, []);
 
   useEffect(() => {
@@ -247,39 +236,14 @@ function App() {
   }, [authReady, authUser, page]);
 
   useEffect(() => {
-    if (!supabaseClient || !authUser) {
-      setAuthRole("member");
-      setAuthRoleLoading(false);
-      setAuthProfileError("");
-      return;
+    setAuthRole("member");
+    if (authUser) {
+      setProfile((current) => ({
+        ...current,
+        name: current.name === "OneHub Member" ? authUser.displayName || current.name : current.name,
+        email: authUser.email || current.email,
+      }));
     }
-    let active = true;
-    setAuthRoleLoading(true);
-    setAuthProfileError("");
-    void (async () => {
-      try {
-        const { data, error } = await supabaseClient.from("profiles").select("role, full_name, email").eq("user_id", authUser.id).single();
-        if (!active) return;
-        const roleFromProfile = data?.role;
-        setAuthRole(!error && (roleFromProfile === "admin" || roleFromProfile === "provider") ? roleFromProfile : "member");
-        if (!error && data) {
-          setProfile((current) => ({
-            ...current,
-            name: data.full_name || "OneHub Member",
-            email: data.email || authUser.email || "",
-          }));
-        } else setAuthProfileError(`Could not load your account role: ${error?.message || "profile not found"}. Access is limited to member.`);
-        setAuthRoleLoading(false);
-      } catch (error) {
-        if (!active) return;
-        setAuthRole("member");
-        setAuthProfileError(`Could not load your account role: ${error instanceof Error ? error.message : "request failed"}. Access is limited to member.`);
-        setAuthRoleLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
   }, [authUser, setProfile]);
 
   useEffect(() => {
@@ -344,10 +308,9 @@ function App() {
   };
 
   const signOut = async () => {
-    if (!supabaseClient) return;
+    if (!firebaseAuth) return;
     try {
-      const { error } = await supabaseClient.auth.signOut();
-      if (error) throw error;
+      await firebaseSignOut(firebaseAuth);
       setRole("member");
       setAuthUser(null);
       setPage("Sign in");
@@ -405,6 +368,11 @@ function App() {
   const completeAuthentication = (user: User) => {
     setAuthUser(user);
     setAuthRole("member");
+    setProfile((current) => ({
+      ...current,
+      name: user.displayName || current.name,
+      email: user.email || current.email,
+    }));
     setPage("Overview");
     setMobileNav(false);
     setProfileMenu(false);
@@ -585,7 +553,7 @@ function App() {
       setAssistantError("Keep your question under 1,500 characters.");
       return;
     }
-    if (!supabaseUrl || !supabasePublishableKey) {
+    if (!assistantSupabaseUrl || !assistantSupabasePublishableKey) {
       setAssistantMode("local");
       setAssistantAnswer("Gemini is not configured for this deployment yet. Showing locally matched sample listings only.");
       setAssistantCacheStatus("not_configured");
@@ -594,12 +562,12 @@ function App() {
 
     setAssistantLoading(true);
     try {
-      const response = await fetch(`${supabaseUrl}/functions/v1/assistant`, {
+      const response = await fetch(`${assistantSupabaseUrl}/functions/v1/assistant`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          apikey: supabasePublishableKey,
-          Authorization: `Bearer ${supabasePublishableKey}`,
+          apikey: assistantSupabasePublishableKey,
+          Authorization: `Bearer ${assistantSupabasePublishableKey}`,
         },
         body: JSON.stringify({
           message: cleanMessage,
@@ -640,7 +608,7 @@ function App() {
   }, [askAssistant, page, searchResults.length, searchSubmission, submittedQuery]);
 
   const appContent = () => {
-    if (page === "Sign in") return <AuthPage client={supabaseClient} user={authUser} role={authRole} ready={authReady} statusError={authStatusError} onAuthenticated={completeAuthentication} />;
+    if (page === "Sign in") return <AuthPage auth={firebaseAuth} user={authUser} role={authRole} ready={authReady} statusError={authStatusError} onAuthenticated={completeAuthentication} />;
     if (page === "Overview") return <Overview profile={profile} services={visibleServices} savedCount={saved.length} applications={applications} bookings={bookings} onNavigate={navigate} onExplore={submitSearch} onService={(service) => setDialog({ service, type: "details" })} saved={saved} onToggleSaved={toggleSaved} />;
     if (page === "Explore Domains") return <ExploreDomains services={visibleServices} onNavigate={navigate} />;
     if (domainNames.includes(page as Domain)) return <DomainPage domain={page as Domain} items={visibleServices.filter((service) => service.domain === page)} onService={(service) => setDialog({ service, type: "details" })} onFeatureSearch={exploreFeature} emi={{ emiPrincipal, emiRate, emiYears, setEmiPrincipal, setEmiRate, setEmiYears, emi, totalPayment }} budget={budget} setBudget={setBudget} marketFilter={marketFilter} setMarketFilter={setMarketFilter} saved={saved} onToggleSaved={toggleSaved} />;
@@ -651,18 +619,18 @@ function App() {
     if (page === "My Transactions") return <TransactionsPage />;
     if (page === "Notifications") return <NotificationsPage />;
     if (page === "My Documents") return <DocumentsPage documents={documents} uploadRef={uploadRef} onDelete={(id) => { setDocuments((current) => current.filter((document) => document.id !== id)); notify("Document deleted from this browser."); }} />;
-    if (page === "AI Assistant") return <AssistantPage profileName={profile.name.split(" ")[0]} prompt={assistantPrompt} setPrompt={setAssistantPrompt} asked={assistantAsked} answer={assistantAnswer} serviceIds={assistantServiceIds} loading={assistantLoading} error={assistantError} mode={assistantMode} cacheStatus={assistantCacheStatus} geminiConfigured={Boolean(supabaseUrl && supabasePublishableKey)} onAsk={askAssistant} items={visibleServices} onService={(service) => setDialog({ service, type: "details" })} />;
-    if (page === "Settings") return <SettingsPage profile={profile} role={authUser ? authRole : role} authenticated={Boolean(authUser)} authConfigured={isSupabaseConfigured} authRoleLoading={authRoleLoading} setRole={(nextRole) => { setRole(nextRole); notify(`Demo view switched to ${nextRole}. This is not a permission boundary.`); }} theme={theme} onThemeChange={setTheme} onSubmit={submitProfile} onNavigate={navigate} />;
-    if (page === "Admin dashboard" && isSupabaseConfigured && (!authUser || activeRole !== "admin")) return <EmptyState title="Admin access required" body="Sign in with an account that has admin access assigned through Supabase." action={<button className="button button-outline" onClick={() => navigate(authUser ? "Overview" : "Sign in")}>{authUser ? "Return to OneHub" : "Sign in"}</button>} />;
+    if (page === "AI Assistant") return <AssistantPage profileName={profile.name.split(" ")[0]} prompt={assistantPrompt} setPrompt={setAssistantPrompt} asked={assistantAsked} answer={assistantAnswer} serviceIds={assistantServiceIds} loading={assistantLoading} error={assistantError} mode={assistantMode} cacheStatus={assistantCacheStatus} geminiConfigured={Boolean(assistantSupabaseUrl && assistantSupabasePublishableKey)} onAsk={askAssistant} items={visibleServices} onService={(service) => setDialog({ service, type: "details" })} />;
+    if (page === "Settings") return <SettingsPage profile={profile} role={authUser ? authRole : role} authenticated={Boolean(authUser)} authConfigured={isFirebaseConfigured} setRole={(nextRole) => { setRole(nextRole); notify(`Demo view switched to ${nextRole}. This is not a permission boundary.`); }} theme={theme} onThemeChange={setTheme} onSubmit={submitProfile} onNavigate={navigate} />;
+    if (page === "Admin dashboard" && isFirebaseConfigured && (!authUser || activeRole !== "admin")) return <EmptyState title="Admin access required" body="This Firebase sign-in setup grants member access only. Admin roles require trusted server-side provisioning." action={<button className="button button-outline" onClick={() => navigate(authUser ? "Overview" : "Sign in")}>{authUser ? "Return to OneHub" : "Sign in"}</button>} />;
     if (page === "Admin dashboard") return <AdminPage services={allServices} onApprove={approveService} onDelete={(id) => { setAllServices((current) => current.filter((service) => service.id !== id)); notify("Listing removed from the demo directory."); }} onServiceCreate={(event) => addService(event, false)} values={{ newServiceName, setNewServiceName, newServiceDomain, setNewServiceDomain, newServiceDescription, setNewServiceDescription, newServicePrice, setNewServicePrice, newServiceCategory, setNewServiceCategory }} />;
-    if (page === "Provider dashboard" && isSupabaseConfigured && (!authUser || activeRole !== "provider")) return <EmptyState title="Provider access required" body="Sign in with a provider account to access this workspace." action={<button className="button button-outline" onClick={() => navigate(authUser ? "Overview" : "Sign in")}>{authUser ? "Return to OneHub" : "Sign in"}</button>} />;
+    if (page === "Provider dashboard" && isFirebaseConfigured && (!authUser || activeRole !== "provider")) return <EmptyState title="Provider access required" body="This Firebase sign-in setup grants member access only. Provider roles require trusted server-side provisioning." action={<button className="button button-outline" onClick={() => navigate(authUser ? "Overview" : "Sign in")}>{authUser ? "Return to OneHub" : "Sign in"}</button>} />;
     if (page === "Provider dashboard") return <ProviderPage services={allServices.filter((service) => service.provider === `${profile.name} · provider`)} onServiceCreate={(event) => addService(event, true)} values={{ newServiceName, setNewServiceName, newServiceDomain, setNewServiceDomain, newServiceDescription, setNewServiceDescription, newServicePrice, setNewServicePrice, newServiceCategory, setNewServiceCategory }} />;
     return null;
   };
 
   if (!authUser) {
     return <div className="auth-standalone" data-theme={theme}>
-      <AuthPage client={supabaseClient} user={null} role="member" ready={authReady} statusError={authStatusError} onAuthenticated={completeAuthentication} />
+      <AuthPage auth={firebaseAuth} user={null} role="member" ready={authReady} statusError={authStatusError} onAuthenticated={completeAuthentication} />
     </div>;
   }
 
@@ -713,14 +681,13 @@ function App() {
               <button className="top-profile" onClick={() => setProfileMenu((open) => !open)} aria-expanded={profileMenu}>
                 <div className="avatar avatar-small">{profile.name.split(" ").map((part) => part[0]).slice(0, 2).join("")}</div><span className="top-profile-name">{profile.name.split(" ")[0]}</span><ChevronDown size={15} />
               </button>
-              {profileMenu && <div className="profile-dropdown"><div className="dropdown-heading">{authUser?.email || profile.email || "OneHub guest"}<small>{authUser ? `${activeRole} · Supabase account` : "Guest demo session"}</small></div><button onClick={() => navigate("Settings")}><Settings size={16} /> Profile & settings</button>{authUser ? <button onClick={() => { setProfileMenu(false); void signOut(); }}><LogOut size={16} /> Sign out</button> : <button onClick={() => navigate("Sign in")}><ShieldCheck size={16} /> Sign in / create account</button>}<div className="dropdown-note">{authUser ? "Demo records and documents remain browser-only." : "Create a real account when Supabase is configured."}</div></div>}
+              {profileMenu && <div className="profile-dropdown"><div className="dropdown-heading">{authUser?.email || profile.email || "OneHub guest"}<small>{authUser ? `${activeRole} · Firebase account` : "Guest demo session"}</small></div><button onClick={() => navigate("Settings")}><Settings size={16} /> Profile & settings</button>{authUser ? <button onClick={() => { setProfileMenu(false); void signOut(); }}><LogOut size={16} /> Sign out</button> : <button onClick={() => navigate("Sign in")}><ShieldCheck size={16} /> Sign in / create account</button>}<div className="dropdown-note">{authUser ? "Demo records and documents remain browser-only." : "Create an account when Firebase is configured."}</div></div>}
             </div>
           </div>
         </header>
         <main className="page-content">
           <div className="demo-banner"><span className="demo-dot" /> Demo environment <span>Sample listings · Local-only data · No real bookings, applications or payments</span></div>
           {storageError && <div className="storage-warning" role="alert">Browser storage is unavailable or full. Changes may not persist after you leave this page.</div>}
-          {authUser && authProfileError && <div className="storage-warning" role="alert">{authProfileError}</div>}
           {authStatusError && <div className="storage-warning" role="alert">{authStatusError}</div>}
           {appContent()}
         </main>
@@ -1005,13 +972,13 @@ function AssistantPage({ profileName, prompt, setPrompt, asked, answer, serviceI
       <aside className="assistant-side"><div className="content-card"><div className="eyebrow">TRY ASKING</div>{["I'm an engineering student. What can I explore?", "Show me affordable checkup listings", "How do I compare education loans?"].map((item) => <button key={item} onClick={() => onAsk(item)} disabled={loading}>{item}<ArrowUpRight size={15} /></button>)}</div><div className="assistant-trust"><ShieldCheck size={19} /><strong>Grounded, careful discovery</strong><span>When configured, Gemini receives your question and public sample listings, never your profile or documents. The database stores a hash and answer, not the original query. Avoid personal details; verify official sources.</span></div></aside></div>
   </>;
 }
-function SettingsPage({ profile, role, authenticated, authConfigured, authRoleLoading, setRole, theme, onThemeChange, onSubmit, onNavigate }: { profile: Profile; role: Role; authenticated: boolean; authConfigured: boolean; authRoleLoading: boolean; setRole: (role: Role) => void; theme: Theme; onThemeChange: (theme: Theme) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onNavigate: (page: AppPage) => void }) {
-  return <><PageHeading eyebrow="YOUR ONEHUB" title="Profile & settings" description="Account identity is managed by Supabase. Other profile details are stored in this browser only." />
+function SettingsPage({ profile, role, authenticated, authConfigured, setRole, theme, onThemeChange, onSubmit, onNavigate }: { profile: Profile; role: Role; authenticated: boolean; authConfigured: boolean; setRole: (role: Role) => void; theme: Theme; onThemeChange: (theme: Theme) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onNavigate: (page: AppPage) => void }) {
+  return <><PageHeading eyebrow="YOUR ONEHUB" title="Profile & settings" description="Account identity is managed by Firebase. Other profile details are stored in this browser only." />
     <div className="settings-layout"><form className="content-card settings-form" onSubmit={onSubmit}><div className="settings-card-heading"><div className="avatar avatar-large">{profile.name.split(" ").map((part) => part[0]).slice(0, 2).join("")}</div><div><h3>Your profile</h3><span>Personal information</span></div></div>
       <div className="form-grid"><label>Full name<input name="name" defaultValue={profile.name} required /></label><label>Email address<input name="email" type="email" defaultValue={profile.email} readOnly={authenticated} /></label><label>Phone number<input name="phone" type="tel" defaultValue={profile.phone} placeholder="+91" /></label><label>Location<input name="location" defaultValue={profile.location} placeholder="City, state" /></label><label>Education<input name="education" defaultValue={profile.education} placeholder="Course or qualification" /></label><label>Preferred language<select name="language" defaultValue={profile.language}><option>English</option><option>Hindi</option><option>Kannada</option><option>Tamil</option></select></label><label className="form-full">Interests<input name="interests" defaultValue={profile.interests} placeholder="Separate interests with commas" /></label></div><button className="button button-primary" type="submit">Save profile on this device <Check size={16} /></button>
     </form>
     <aside className="settings-aside"><div className="content-card appearance-card"><div className="eyebrow">APPEARANCE</div><h3>Choose your theme</h3><p>Light mode is the default. Your choice is saved on this device.</p><div className="theme-options" role="group" aria-label="Color theme"><button className={`theme-option ${theme === "light" ? "theme-option-active" : ""}`} type="button" aria-pressed={theme === "light"} onClick={() => onThemeChange("light")}><Sun size={17} /><span>Light<small>Day</small></span></button><button className={`theme-option ${theme === "dark" ? "theme-option-active" : ""}`} type="button" aria-pressed={theme === "dark"} onClick={() => onThemeChange("dark")}><Moon size={17} /><span>Dark<small>Night</small></span></button></div></div>
-    {authenticated ? <div className="content-card"><div className="eyebrow">ACCOUNT ACCESS</div><h3>{authRoleLoading ? "Checking account role…" : `${role[0].toLocaleUpperCase()}${role.slice(1)} account`}</h3><p>Role access comes from your protected Supabase profile. It cannot be changed here.</p>{!authRoleLoading && role !== "member" && <button className="button button-outline role-link" onClick={() => onNavigate(role === "admin" ? "Admin dashboard" : "Provider dashboard")}>Open {role} dashboard <ArrowRight size={15} /></button>}</div> : authConfigured ? <div className="content-card"><div className="eyebrow">ACCOUNT ACCESS</div><h3>Sign in to your account</h3><p>Admin and provider workspaces require an authenticated account with the appropriate Supabase role.</p><button className="button button-outline role-link" onClick={() => onNavigate("Sign in")}>Go to sign in <ArrowRight size={15} /></button></div> : <div className="content-card"><div className="eyebrow">DEMO ROLE VIEW</div><h3>Preview a workspace</h3><p>Role switching is only a UI preview. It does not create access control or protect data.</p><label>Workspace role<select value={role} onChange={(event) => setRole(event.target.value as Role)}><option value="member">Member</option><option value="provider">Provider</option><option value="admin">Admin</option></select></label>{role !== "member" && <button className="button button-outline role-link" onClick={() => onNavigate(role === "admin" ? "Admin dashboard" : "Provider dashboard")}>Open {role} dashboard <ArrowRight size={15} /></button>}</div>}
+    {authenticated ? <div className="content-card"><div className="eyebrow">ACCOUNT ACCESS</div><h3>{`${role[0].toLocaleUpperCase()}${role.slice(1)} account`}</h3><p>Firebase currently grants member access only; privileged roles need trusted server-side provisioning.</p>{role !== "member" && <button className="button button-outline role-link" onClick={() => onNavigate(role === "admin" ? "Admin dashboard" : "Provider dashboard")}>Open {role} dashboard <ArrowRight size={15} /></button>}</div> : authConfigured ? <div className="content-card"><div className="eyebrow">ACCOUNT ACCESS</div><h3>Sign in to your account</h3><p>Admin and provider workspaces require trusted server-side role provisioning.</p><button className="button button-outline role-link" onClick={() => onNavigate("Sign in")}>Go to sign in <ArrowRight size={15} /></button></div> : <div className="content-card"><div className="eyebrow">DEMO ROLE VIEW</div><h3>Preview a workspace</h3><p>Role switching is only a UI preview. It does not create access control or protect data.</p><label>Workspace role<select value={role} onChange={(event) => setRole(event.target.value as Role)}><option value="member">Member</option><option value="provider">Provider</option><option value="admin">Admin</option></select></label>{role !== "member" && <button className="button button-outline role-link" onClick={() => onNavigate(role === "admin" ? "Admin dashboard" : "Provider dashboard")}>Open {role} dashboard <ArrowRight size={15} /></button>}</div>}
     <div className="privacy-banner privacy-small"><ShieldCheck size={17} /><div><strong>Demo data is browser-only</strong><p>Saved items, profile details, and documents are not synced or stored in a secure vault. Do not upload sensitive files.</p></div></div></aside></div>
   </>;
 }
@@ -1049,7 +1016,7 @@ function ServiceDialog({ dialog, onClose, onApply, onBook, onNotify, onApplyStar
   </section></div>;
 }
 
-function AuthPage({ client, user, role, ready, statusError, onAuthenticated }: { client: SupabaseClient | null; user: User | null; role: Role; ready: boolean; statusError: string; onAuthenticated: (user: User) => void }) {
+function AuthPage({ auth, user, role, ready, statusError, onAuthenticated }: { auth: Auth | null; user: User | null; role: Role; ready: boolean; statusError: string; onAuthenticated: (user: User) => void }) {
   const [mode, setMode] = useState<"sign-in" | "sign-up">("sign-in");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -1057,64 +1024,41 @@ function AuthPage({ client, user, role, ready, statusError, onAuthenticated }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [canResendConfirmation, setCanResendConfirmation] = useState(false);
-  const emailRedirectTo = `${window.location.origin}${window.location.pathname}`;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!client) return;
+    if (!auth) return;
     setBusy(true);
     setError("");
     setNotice("");
-    setCanResendConfirmation(false);
     try {
       if (mode === "sign-up") {
-        const { data, error: signUpError } = await client.auth.signUp({
-          email: email.trim(),
-          password,
-          options: { data: { full_name: name.trim() }, emailRedirectTo },
-        });
-        if (signUpError) throw signUpError;
-        if (data.session) {
-          setNotice("Your member account is ready.");
-          onAuthenticated(data.session.user);
-        } else {
-          setCanResendConfirmation(true);
-          setNotice(`Supabase requires email confirmation before sign-in. Check ${email.trim()}'s inbox and spam folder. If no message arrives, the project owner may need to configure email delivery in Supabase.`);
-        }
+        const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        await updateProfile(credential.user, { displayName: name.trim() });
+        setNotice("Your member account is ready. You are signed in.");
+        onAuthenticated(credential.user);
       } else {
-        const { data, error: signInError } = await client.auth.signInWithPassword({ email: email.trim(), password });
-        if (signInError) throw signInError;
-        onAuthenticated(data.user);
+        const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
+        onAuthenticated(credential.user);
       }
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Authentication failed. Try again.");
-      if (requestError instanceof Error && /email not confirmed/i.test(requestError.message)) {
-        setCanResendConfirmation(true);
-      }
+      const code = requestError && typeof requestError === "object" && "code" in requestError && typeof requestError.code === "string"
+        ? requestError.code
+        : "";
+      const messages: Record<string, string> = {
+        "auth/email-already-in-use": "An account already uses this email. Switch to Sign in instead.",
+        "auth/invalid-email": "Enter a valid email address.",
+        "auth/invalid-credential": "Email or password is incorrect.",
+        "auth/user-disabled": "This account is disabled. Contact the site administrator.",
+        "auth/weak-password": "Choose a stronger password with at least 6 characters.",
+        "auth/operation-not-allowed": "Email/password sign-in is not enabled in Firebase Authentication yet.",
+        "auth/too-many-requests": "Too many attempts. Wait a little and try again.",
+        "auth/network-request-failed": "Could not reach Firebase. Check your internet connection and try again.",
+      };
+      setError(messages[code] || (requestError instanceof Error ? requestError.message : "Authentication failed. Try again."));
     } finally {
       setBusy(false);
       setPassword("");
-    }
-  };
-
-  const resendConfirmation = async () => {
-    if (!client || !email.trim()) return;
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const { error: resendError } = await client.auth.resend({
-        type: "signup",
-        email: email.trim(),
-        options: { emailRedirectTo },
-      });
-      if (resendError) throw resendError;
-      setNotice("If a confirmation is pending for this address, Supabase will resend the email. Check your inbox and spam folder.");
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Could not resend the confirmation email. Try again.");
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -1123,23 +1067,22 @@ function AuthPage({ client, user, role, ready, statusError, onAuthenticated }: {
       <div className="brand-mark auth-mark"><span>o</span></div>
       <div className="eyebrow">ONEHUB ACCOUNT</div>
       <h1>{user ? "You’re signed in" : mode === "sign-in" ? "Welcome back" : "Create your account"}</h1>
-      <p className="auth-intro">{user ? "Your OneHub identity is connected to Supabase Auth." : "Sign in securely or create a member account to continue."}</p>
-      {!client && <div className="auth-alert" role="status"><strong>Account service not configured</strong><span>Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY to enable real sign-in. No demo passwords are built into OneHub.</span></div>}
+      <p className="auth-intro">{user ? "Your OneHub identity is connected to Firebase Authentication." : "Sign in securely or create a member account to continue."}</p>
+      {!auth && <div className="auth-alert" role="status"><strong>Firebase Authentication is not configured</strong><span>Add the Firebase web app settings to enable account sign-in. No demo passwords are built into OneHub.</span></div>}
       {statusError && <div className="auth-alert auth-error" role="alert">{statusError}</div>}
       {!ready && <div className="auth-alert" role="status">Checking your sign-in session…</div>}
       {user ? <><div className="auth-signed-in"><ShieldCheck size={18} /><span><strong>{user.email}</strong><small>{ready ? `${role} role` : "Checking role…"}</small></span></div><button className="button button-primary auth-open" type="button" onClick={() => onAuthenticated(user)}>Open OneHub <ArrowRight size={15} /></button></> : <>
         <form className="auth-form" onSubmit={submit}>
           {mode === "sign-up" && <label>Full name<input value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" required /></label>}
           <label>Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required /></label>
-          <label>Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={mode === "sign-in" ? "current-password" : "new-password"} minLength={mode === "sign-up" ? 8 : undefined} required /></label>
+          <label>Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={mode === "sign-in" ? "current-password" : "new-password"} minLength={mode === "sign-up" ? 6 : undefined} required /></label>
           {error && <div className="auth-alert auth-error" role="alert">{error}</div>}
           {notice && <div className="auth-alert auth-notice" role="status">{notice}</div>}
-          <button className="button button-primary" type="submit" disabled={!client || busy || !ready}>{busy ? "Please wait…" : mode === "sign-in" ? "Sign in" : "Create member account"} <ArrowRight size={15} /></button>
+          <button className="button button-primary" type="submit" disabled={!auth || busy || !ready}>{busy ? "Please wait…" : mode === "sign-in" ? "Sign in" : "Create member account"} <ArrowRight size={15} /></button>
         </form>
-        {canResendConfirmation && <button className="auth-mode-toggle" type="button" disabled={busy || !email.trim()} onClick={() => void resendConfirmation()}>Resend confirmation email</button>}
         <button className="auth-mode-toggle" type="button" onClick={() => { setMode((current) => current === "sign-in" ? "sign-up" : "sign-in"); setError(""); setNotice(""); }}>{mode === "sign-in" ? "New to OneHub? Create an account" : "Already have an account? Sign in"}</button>
       </>}
-      <div className="auth-security"><ShieldCheck size={16} /><span>New accounts are members by default. Admin access is granted only through trusted Supabase administration.</span></div>
+      <div className="auth-security"><ShieldCheck size={16} /><span>New accounts are members by default. Admin and provider roles require trusted server-side provisioning.</span></div>
       <div className="auth-local-warning">This is still a demo app: saved items, profile details, and uploaded documents are stored in this browser, not a private cloud vault.</div>
     </div>
     <div className="auth-side-copy"><span>Everything important.</span><strong>One connected experience.</strong><p>Discover education, finance, healthcare, and agriculture services in one place.</p></div>

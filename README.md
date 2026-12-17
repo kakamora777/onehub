@@ -4,7 +4,7 @@ OneHub is a responsive React + TypeScript + Tailwind starter for discovering edu
 
 ## Run locally
 
-Requirements: Node.js 20.19+ or 22.12+, npm.
+Requirements: Node.js 24.12+, npm.
 
 ```bash
 npm install
@@ -28,7 +28,7 @@ Create a production build with `npm run build`; preview it with `npm run preview
 
 ## Demo and production boundaries
 
-The app opens on a standalone sign-in screen and requires authentication before showing the workspace. Configure Supabase to enable sign-in and member registration; without it, the workspace remains locked and the page explains which settings are missing. The account role comes from the protected `profiles` table; new accounts are members by default, and the browser cannot assign itself admin access.
+The app opens on a standalone sign-in screen and requires Firebase Authentication before showing the workspace. New accounts are members and sign in immediately after registration; confirmation email delivery is not part of this flow. Privileged admin/provider access is not enabled by this Firebase-only setup and must never be granted by browser-side settings.
 
 The rest of the app is still a demo. Profile details, saved items, draft applications, bookings, budgets and documents are stored in browser local storage (separated by signed-in account on that browser), not synced to a backend or protected like a secure vault. Documents are stored as data URLs (up to 1.5 MB per file). Do not upload sensitive files.
 
@@ -36,31 +36,24 @@ Bundled services, providers, prices, market data and availability are illustrati
 
 ## Enable account sign-in
 
-1. Create a Supabase project and configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` as described below. Set Supabase Auth's Site URL and allowed redirect URLs to the deployed OneHub URL; the sign-up flow redirects confirmation links back to the current app page. Keep the publishable key public; never put a service-role key in the app.
-2. Apply the migrations with `supabase db push`. The auth-profile migration creates each new user's `member` profile from Supabase Auth.
-3. Use the OneHub sign-up page with a valid email address and a password you choose. This project requires email confirmation before first sign-in; check the inbox and spam folder, or use the page's resend-confirmation button. If Supabase does not deliver the message, configure a custom SMTP provider in Supabase Auth settings. There are no built-in `admin/admin` or `djay` credentials; `djay` by itself is not a valid email address.
-4. To grant your account admin access, first sign up, then run this in the Supabase SQL Editor as the project owner, replacing the example with the same verified email:
+1. Create a project at [Firebase Console](https://console.firebase.google.com/) and add a **Web app** to it.
+2. In **Build → Authentication → Sign-in method**, enable **Email/Password**. Email verification is not required by the OneHub login flow.
+3. In **Authentication → Settings → Authorized domains**, add `kakamora777.github.io` (and `localhost` for local development).
+4. Copy the Firebase web app's `apiKey`, `authDomain`, `projectId`, and `appId` into `.env.local` as `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID`.
+5. In GitHub **Settings → Secrets and variables → Actions → Variables**, add those same four variable names and values, then deploy the GitHub Pages workflow.
+6. Open OneHub, create an account with an email address you control and a new password, then sign in. Firebase creates and signs in the member account directly; no SMTP step is needed.
 
-   ```sql
-   update public.profiles as profile
-   set role = 'admin'
-   from auth.users as account
-   where profile.user_id = account.id
-     and account.email = 'you@example.com'
-     and account.email_confirmed_at is not null;
-   ```
+Firebase web configuration values are intended to be present in client apps; protect accounts with Firebase Authentication and security rules for any future Firebase data. Existing Supabase auth users do not migrate automatically; create a new account through OneHub. Admin/provider roles are intentionally restricted until trusted server-side provisioning is implemented.
 
-   The join uses the email owned by Supabase Auth, not the editable profile email. Confirm that exactly one profile row was updated. Sign out and back in to refresh the role. Never expose the SQL Editor or service-role key to browser users.
-
-The authentication screen remains disabled until the Supabase URL and publishable key are configured. Account identity and role are authenticated, but service management, profile details and documents are still demo-only and are not yet backed by Supabase.
+This replaces Supabase for **account authentication**. The optional Gemini assistant still uses the existing Supabase Edge Function; without its configuration, the assistant remains in local sample mode. The Supabase migrations and schema are not used by login.
 
 ## Enable Gemini
 
-The assistant calls Gemini only through `supabase/functions/assistant`; the Gemini API key is never put in browser code. The function receives the user's question and a small set of public sample listing fields. It does not receive profile details or documents. Without Supabase client settings, the UI stays in local sample-matching mode. A configured browser endpoint means only that settings are present; the function and Gemini secret must also be deployed.
+The assistant calls Gemini only through the optional `supabase/functions/assistant`; the Gemini API key is never put in browser code. The function receives the user's question and a small set of public sample listing fields. It does not receive profile details or documents. Without Supabase assistant settings, the UI stays in local sample-matching mode. A configured browser endpoint means only that settings are present; the function and Gemini secret must also be deployed.
 
 1. Create a Supabase project and a Gemini API key in Google AI Studio. Do not commit the Gemini key or add it to a `VITE_` variable.
-2. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` using the project's public URL and default publishable API key.
-3. Apply the migrations with `supabase db push` so the auth profile trigger and private `assistant_query_cache` table exist before deploying the function.
+2. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` using the project's public URL and default publishable API key. These variables are only for Gemini, not account sign-in.
+3. Apply the `202612170002_assistant_query_cache.sql` migration before deploying the function; Firebase Authentication does not use Supabase migrations.
 4. Configure the Edge Function secrets for the origins you will actually serve:
 
    ```bash
@@ -74,23 +67,23 @@ The Edge Function checks the request method, origin, prompt length and payload s
 
 ## Launch the web app
 
-`vercel.json` configures the Vite build and SPA fallback. Import the repository into Vercel, set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in the deployment's environment settings, and deploy. Configure the Gemini Edge Function's `APP_ALLOWED_ORIGINS` to include the final HTTPS origin, then add a custom domain you own in the Vercel project and follow the DNS records Vercel gives you.
+`vercel.json` configures the Vite build and SPA fallback. Import the repository into Vercel, set the four `VITE_FIREBASE_*` variables for sign-in and, optionally, `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` for Gemini. Configure the Gemini Edge Function's `APP_ALLOWED_ORIGINS` to include the final HTTPS origin, then add a custom domain you own in the Vercel project and follow the DNS records Vercel gives you.
 
-GitHub Pages deployment is also configured. Push to `main` or `kakamora777-onehub-product-build` to build and publish the site at `https://kakamora777.github.io/onehub/`. To enable Gemini in that deployment, add the repository Actions variables `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`, then deploy the Supabase Edge Function with its server-side Gemini secret as described above. Without those settings, the published assistant uses local sample matching.
+GitHub Pages deployment is also configured. Push to `main` or `kakamora777-onehub-product-build` to build and publish the site at `https://kakamora777.github.io/onehub/`. Add the four Firebase Actions variables to enable account sign-in. To enable Gemini, also add `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` and deploy the Supabase Edge Function with its server-side Gemini secret as described above. Without the Gemini settings, the assistant uses local sample matching.
 
 I could not verify `inehub.dev`: it failed DNS/connection when checked. No public deployment or domain change has been performed from this repository; a hosting account and control of the intended domain are required.
 
-## Supabase foundation
+## Legacy Supabase schema
 
-`supabase/migrations/202612170001_initial_schema.sql` defines an initial PostgreSQL model for profiles, domains/categories, providers/services, education and finance listings, appointments, agricultural listings/prices, applications, private documents, saved services, orders, payments, refunds, notifications, reviews and audit logs. `202612170003_auth_profiles.sql` creates a member profile whenever Supabase Auth creates an account. The schema enables row-level security and includes starter policies and indexes.
+The SQL files under `supabase/migrations` are a legacy database foundation. OneHub sign-in no longer uses Supabase Auth or the auth-profile trigger. Only the optional Gemini Edge Function uses Supabase when configured.
 
 The schema is a foundation, not a production security review. Before connecting it to a Supabase project:
 
 1. Review and test every RLS policy, especially provider/admin review and order/payment transitions. Do not let clients set privileged roles or payment outcomes.
 2. Create private Storage buckets and policies for documents; persist only storage paths in the database. Do not move browser demo documents into a public bucket.
-3. Use Supabase Auth for accounts and Edge Functions or another trusted server for privileged status changes, provider verification, application submissions and payment-provider webhooks.
+3. Use Firebase Authentication for accounts and trusted server-side code for privileged status changes, provider verification, application submissions and payment-provider webhooks.
 4. Configure real, verified content sources and operational monitoring before publishing live offers, appointments or market data.
-5. Keep `VITE_SUPABASE_PUBLISHABLE_KEY` public and scoped by RLS. Never put a Supabase secret/service-role key or Gemini API key in browser code.
+5. Keep Firebase web config and the Supabase publishable key public. Never put a Supabase service-role key or Gemini API key in browser code.
 
 ## Project structure
 
