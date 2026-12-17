@@ -18,29 +18,25 @@ export interface Service {
   featured?: boolean;
 }
 
-export const domainInfo: Record<Domain, { description: string; color: string; count: string; icon: string }> = {
+export const domainInfo: Record<Domain, { description: string; color: string; icon: string }> = {
   Education: {
     description: "Scholarships, courses and career opportunities to help you move forward.",
     color: "blue",
-    count: "120+ opportunities",
     icon: "graduation",
   },
   Finance: {
     description: "Make confident money decisions with practical tools and clear comparisons.",
     color: "green",
-    count: "38 services",
     icon: "wallet",
   },
   Healthcare: {
     description: "Find care, compare providers and keep your health information organized.",
     color: "rose",
-    count: "64 providers",
     icon: "heart",
   },
   Agriculture: {
     description: "Explore crop resources, market signals and tools for growing communities.",
     color: "lime",
-    count: "42 resources",
     icon: "sprout",
   },
 };
@@ -258,6 +254,22 @@ export const services: Service[] = [
     source: "Sample listing · not an offer",
     updated: "17 Dec 2026",
     icon: "store",
+  },
+  {
+    id: "s-agri-scheme-guide",
+    name: "Agriculture Scheme Finder · Sample Guide",
+    domain: "Agriculture",
+    category: "Government schemes",
+    provider: "OneHub resource collection",
+    description: "A sample guide for finding agriculture program notices and eligibility information on official government portals.",
+    eligibility: "Requirements vary by program; confirm with the official department.",
+    availability: "Navigation guide only · no application is submitted",
+    price: 0,
+    priceLabel: "Free information guide",
+    location: "India",
+    source: "Sample guide · official scheme links not verified",
+    updated: "17 Dec 2026",
+    icon: "clipboard",
   },
 ];
 

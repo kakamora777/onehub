@@ -15,6 +15,7 @@ type AppPage =
 type Role = "member" | "provider" | "admin";
 type Application = { id: string; service: string; domain: Domain; date: string; status: string };
 type Booking = { id: string; provider: string; date: string; time: string; status: string };
+type BudgetPlan = { income: string; categories: { housing: string; food: string; transport: string; education: string; other: string } };
 type DocumentItem = { id: string; name: string; category: string; size: number; dataUrl: string; added: string };
 type Profile = { name: string; email: string; phone: string; location: string; education: string; interests: string; language: string };
 type AssistantMode = "local" | "gemini";
@@ -42,7 +43,49 @@ const navGroups = [
   ["My Applications", "My Bookings", "My Transactions", "Saved Services"],
   ["Notifications", "My Documents", "AI Assistant", "Settings"],
 ] as const;
+const domainFeatures: Record<Domain, string[]> = {
+  Education: ["Scholarships", "Courses", "Internships", "Exam resources"],
+  Finance: ["Budget planner", "Loan guides", "Insurance", "EMI calculator"],
+  Healthcare: ["Doctors", "Clinics", "Labs", "Health resources"],
+  Agriculture: ["Market prices", "Weather", "Crop resources", "Marketplace", "Government schemes"],
+};
+const featureCategories: Record<Domain, string[]> = {
+  Education: ["Scholarship", "Course", "Internship", "Exam preparation"],
+  Finance: ["Money tools", "Loans", "Financial literacy", "Money tools"],
+  Healthcare: ["Doctor", "Clinic", "Lab", "All categories"],
+  Agriculture: ["All categories", "Weather", "Crop resources", "Marketplace", "Government schemes"],
+};
 const currency = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
+const searchAliases: Record<string, string[]> = {
+  engineer: ["engineer", "engineering", "stem", "technology"],
+  engineering: ["engineering", "engineer", "stem", "technology"],
+  scholarship: ["scholarship", "scholarships", "grant", "funding"],
+  scholarships: ["scholarship", "scholarships", "grant", "funding"],
+  course: ["course", "courses", "learning", "training"],
+  courses: ["course", "courses", "learning", "training"],
+  internship: ["internship", "internships", "early careers"],
+  internships: ["internship", "internships", "early careers"],
+  student: ["student", "students", "education", "learner"],
+  students: ["student", "students", "education", "learner"],
+  loan: ["loan", "loans", "lender"],
+  loans: ["loan", "loans", "lender"],
+  checkup: ["checkup", "checkups"],
+  checkups: ["checkup", "checkups"],
+  doctor: ["doctor", "doctors", "physician", "medicine"],
+  doctors: ["doctor", "doctors", "physician", "medicine"],
+  scheme: ["scheme", "schemes", "government", "program", "support"],
+  schemes: ["scheme", "schemes", "government", "program", "support"],
+  bangalore: ["bangalore", "bengaluru"],
+  bengaluru: ["bengaluru", "bangalore"],
+  mysore: ["mysore", "mysuru"],
+  mysuru: ["mysuru", "mysore"],
+};
+const ignoredSearchTerms = new Set(["a", "an", "and", "for", "find", "in", "me", "near", "the", "to", "with"]);
+const priceSearchTerms = new Set(["affordable", "budget", "cheap", "cheapest", "inexpensive", "lowcost", "lowest"]);
+
+function searchTokens(query: string) {
+  return query.toLocaleLowerCase().match(/[a-z0-9]+/g)?.filter((token) => !ignoredSearchTerms.has(token) && !priceSearchTerms.has(token)) ?? [];
+}
 
 function useLocalState<T>(key: string, initialValue: T, onStorageError: () => void) {
   const [value, setValue] = useState<T>(() => {
@@ -109,6 +152,10 @@ function App() {
   const [emiRate, setEmiRate] = useState("9.5");
   const [emiYears, setEmiYears] = useState("5");
   const [marketFilter, setMarketFilter] = useState("");
+  const [budget, setBudget] = useLocalState<BudgetPlan>("onehub:budget", {
+    income: "45000",
+    categories: { housing: "15000", food: "8000", transport: "3000", education: "4000", other: "5000" },
+  }, storageFailure);
   const [newServiceName, setNewServiceName] = useState("");
   const [newServiceDomain, setNewServiceDomain] = useState<Domain>("Education");
   const [newServiceDescription, setNewServiceDescription] = useState("");
@@ -116,6 +163,16 @@ function App() {
   const [newServiceCategory, setNewServiceCategory] = useState("Opportunity");
   const [toastTimer, setToastTimer] = useState<number | null>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
+  const [schemeGuideMigrated, setSchemeGuideMigrated] = useLocalState("onehub:migrations:agriculture-scheme-guide", false, storageFailure);
+
+  useEffect(() => {
+    if (schemeGuideMigrated) return;
+    const schemeGuide = initialServices.find((service) => service.id === "s-agri-scheme-guide");
+    if (schemeGuide) {
+      setAllServices((current) => current.some((service) => service.id === schemeGuide.id) ? current : [...current, schemeGuide]);
+    }
+    setSchemeGuideMigrated(true);
+  }, [schemeGuideMigrated, setAllServices, setSchemeGuideMigrated]);
 
   useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
@@ -137,16 +194,23 @@ function App() {
   const visibleServices = allServices.filter((service) => service.approvalStatus !== "Pending review");
   const searchResults = useMemo(() => {
     const text = submittedQuery.toLocaleLowerCase().trim();
+    const tokens = searchTokens(text);
+    const priceSensitive = /\b(affordable|budget|cheap|cheapest|inexpensive|low[-\s]?cost|lowest)\b/.test(text);
     const parsedMax = Number(maxPrice);
-    return visibleServices.filter((service) => {
-      const matchesText = !text || [service.name, service.domain, service.category, service.provider, service.description, service.eligibility]
-        .join(" ").toLocaleLowerCase().includes(text);
+    const results = visibleServices.filter((service) => {
+      const searchableText = [
+        service.name, service.domain, service.category, service.provider, service.description,
+        service.eligibility, service.availability, service.location, service.priceLabel, service.source,
+      ].join(" ").toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+      const matchesText = tokens.length === 0 || tokens.every((token) =>
+        (searchAliases[token] ?? [token]).some((term) => ` ${searchableText} `.includes(` ${term} `)));
       const matchesDomain = domainFilter === "All domains" || service.domain === domainFilter;
       const matchesCategory = categoryFilter === "All categories" || service.category === categoryFilter;
       const matchesLocation = !locationFilter || service.location.toLocaleLowerCase().includes(locationFilter.toLocaleLowerCase());
       const matchesPrice = !maxPrice || service.price <= parsedMax;
       return matchesText && matchesDomain && matchesCategory && matchesLocation && matchesPrice;
     });
+    return priceSensitive ? results.sort((left, right) => left.price - right.price) : results;
   }, [categoryFilter, domainFilter, locationFilter, maxPrice, submittedQuery, visibleServices]);
 
   const monthlyRate = Number(emiRate) / 1200;
@@ -173,6 +237,18 @@ function App() {
     setSubmittedQuery(query);
     setDomainFilter("All domains");
     setCategoryFilter("All categories");
+    setPage("Search results");
+    setMobileNav(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const exploreFeature = (domain: Domain, category: string) => {
+    setDomainFilter(domain);
+    setCategoryFilter(category || "All categories");
+    setLocationFilter("");
+    setMaxPrice("");
+    setQuery("");
+    setSubmittedQuery("");
     setPage("Search results");
     setMobileNav(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -354,9 +430,9 @@ function App() {
   };
 
   const appContent = () => {
-    if (page === "Overview") return <Overview profile={profile} savedCount={saved.length} applications={applications} bookings={bookings} onNavigate={navigate} onExplore={(term) => { setQuery(term); setSubmittedQuery(term); setPage("Search results"); }} onService={(service) => setDialog({ service, type: "details" })} saved={saved} onToggleSaved={toggleSaved} />;
-    if (page === "Explore Domains") return <ExploreDomains onNavigate={navigate} />;
-    if (domainNames.includes(page as Domain)) return <DomainPage domain={page as Domain} items={visibleServices.filter((service) => service.domain === page)} onService={(service) => setDialog({ service, type: "details" })} onNavigate={navigate} emi={{ emiPrincipal, emiRate, emiYears, setEmiPrincipal, setEmiRate, setEmiYears, emi, totalPayment }} marketFilter={marketFilter} setMarketFilter={setMarketFilter} saved={saved} onToggleSaved={toggleSaved} />;
+    if (page === "Overview") return <Overview profile={profile} services={visibleServices} savedCount={saved.length} applications={applications} bookings={bookings} onNavigate={navigate} onExplore={(term) => { setQuery(term); setSubmittedQuery(term); setPage("Search results"); }} onService={(service) => setDialog({ service, type: "details" })} saved={saved} onToggleSaved={toggleSaved} />;
+    if (page === "Explore Domains") return <ExploreDomains services={visibleServices} onNavigate={navigate} />;
+    if (domainNames.includes(page as Domain)) return <DomainPage domain={page as Domain} items={visibleServices.filter((service) => service.domain === page)} onService={(service) => setDialog({ service, type: "details" })} onFeatureSearch={exploreFeature} emi={{ emiPrincipal, emiRate, emiYears, setEmiPrincipal, setEmiRate, setEmiYears, emi, totalPayment }} budget={budget} setBudget={setBudget} marketFilter={marketFilter} setMarketFilter={setMarketFilter} saved={saved} onToggleSaved={toggleSaved} />;
     if (page === "Search results") return <SearchPage results={searchResults} categories={[...new Set(visibleServices.map((service) => service.category))].sort()} query={submittedQuery} domainFilter={domainFilter} setDomainFilter={setDomainFilter} categoryFilter={categoryFilter} setCategoryFilter={setCategoryFilter} locationFilter={locationFilter} setLocationFilter={setLocationFilter} maxPrice={maxPrice} setMaxPrice={setMaxPrice} onService={(service) => setDialog({ service, type: "details" })} saved={saved} onToggleSaved={toggleSaved} />;
     if (page === "Saved Services") return <CollectionPage title="Saved services" description="Your shortlist across every OneHub domain." items={visibleServices.filter((service) => saved.includes(service.id))} empty="Services you save will show up here." onService={(service) => setDialog({ service, type: "details" })} saved={saved} onToggleSaved={toggleSaved} />;
     if (page === "My Applications") return <ApplicationsPage applications={applications} onRemove={(id) => { setApplications((current) => current.filter((app) => app.id !== id)); notify("Draft removed."); }} />;
@@ -442,12 +518,12 @@ function PageHeading({ eyebrow, title, description, action }: { eyebrow?: string
   return <div className="page-heading"><div>{eyebrow && <div className="eyebrow">{eyebrow}</div>}<h1>{title}</h1><p>{description}</p></div>{action}</div>;
 }
 
-function Overview({ profile, savedCount, applications, bookings, onNavigate, onExplore, onService, saved, onToggleSaved }: {
-  profile: Profile; savedCount: number; applications: Application[]; bookings: Booking[];
+function Overview({ profile, services, savedCount, applications, bookings, onNavigate, onExplore, onService, saved, onToggleSaved }: {
+  profile: Profile; services: Service[]; savedCount: number; applications: Application[]; bookings: Booking[];
   onNavigate: (page: AppPage) => void; onExplore: (term: string) => void; onService: (service: Service) => void;
   saved: string[]; onToggleSaved: (id: string) => void;
 }) {
-  const featured = initialServices.filter((service) => service.featured);
+  const featured = services.filter((service) => service.featured);
   return <>
     <section className="hero-panel">
       <div className="hero-copy"><div className="hero-kicker"><span className="sparkle">✳</span> YOUR WORLD, IN ONE PLACE</div><h1>Everything important.<br /><span>One connected experience.</span></h1><p>Discover services, opportunities, information, and tools across multiple domains through one intelligent platform.</p>
@@ -463,9 +539,10 @@ function Overview({ profile, savedCount, applications, bookings, onNavigate, onE
     <section className="domain-grid">
       {domainNames.map((domain) => {
         const info = domainInfo[domain]; const IconComponent = pageIcons[domain];
+        const listingCount = services.filter((service) => service.domain === domain).length;
         return <button className={`domain-card ${domainClass[domain]}`} key={domain} onClick={() => onNavigate(domain)}>
           <div className="domain-card-top"><div className="domain-icon"><IconComponent size={21} /></div><ArrowUpRight size={17} className="domain-arrow" /></div>
-          <h3>{domain}</h3><p>{info.description}</p><div className="domain-card-bottom"><span>{info.count}</span><span className="domain-pill">Explore <ArrowRight size={13} /></span></div>
+          <h3>{domain}</h3><p>{info.description}</p><div className="domain-card-bottom"><span>{listingCount} sample {listingCount === 1 ? "listing" : "listings"}</span><span className="domain-pill">Explore <ArrowRight size={13} /></span></div>
         </button>;
       })}
     </section>
@@ -494,17 +571,18 @@ function Overview({ profile, savedCount, applications, bookings, onNavigate, onE
   </>;
 }
 
-function ExploreDomains({ onNavigate }: { onNavigate: (page: AppPage) => void }) {
+function ExploreDomains({ services, onNavigate }: { services: Service[]; onNavigate: (page: AppPage) => void }) {
   return <><PageHeading eyebrow="DISCOVER ONEHUB" title="Explore domains" description="Four connected areas, designed around the things that matter in everyday life." />
     <div className="explore-intro"><div className="intro-symbol"><Search size={22} /></div><div><strong>Not sure where to start?</strong><p>Use the search bar above to find scholarships, checkups, loan guides, crop resources and more.</p></div></div>
-    <div className="explore-domain-grid">{domainNames.map((domain) => { const IconComponent = pageIcons[domain]; return <button key={domain} className={`explore-domain-card ${domainClass[domain]}`} onClick={() => onNavigate(domain)}><div className="explore-domain-top"><div className="domain-icon"><IconComponent size={22} /></div><ArrowUpRight size={18} /></div><h2>{domain}</h2><p>{domainInfo[domain].description}</p><div className="explore-meta">{domainInfo[domain].count}<span>Explore domain <ArrowRight size={14} /></span></div></button>; })}</div>
+    <div className="explore-domain-grid">{domainNames.map((domain) => { const IconComponent = pageIcons[domain]; const count = services.filter((service) => service.domain === domain).length; return <button key={domain} className={`explore-domain-card ${domainClass[domain]}`} onClick={() => onNavigate(domain)}><div className="explore-domain-top"><div className="domain-icon"><IconComponent size={22} /></div><ArrowUpRight size={18} /></div><h2>{domain}</h2><p>{domainInfo[domain].description}</p><div className="explore-meta">{count} sample {count === 1 ? "listing" : "listings"}<span>Explore domain <ArrowRight size={14} /></span></div></button>; })}</div>
     <div className="trust-strip"><ShieldCheck size={20} /><div><strong>Know what you’re looking at</strong><span>Sample listings are clearly marked. Always verify provider details and official requirements before acting.</span></div></div>
   </>;
 }
 
-function DomainPage({ domain, items, onService, onNavigate, emi, marketFilter, setMarketFilter, saved, onToggleSaved }: {
-  domain: Domain; items: Service[]; onService: (service: Service) => void; onNavigate: (page: AppPage) => void;
+function DomainPage({ domain, items, onService, onFeatureSearch, emi, budget, setBudget, marketFilter, setMarketFilter, saved, onToggleSaved }: {
+  domain: Domain; items: Service[]; onService: (service: Service) => void; onFeatureSearch: (domain: Domain, category: string) => void;
   emi: { emiPrincipal: string; emiRate: string; emiYears: string; setEmiPrincipal: (value: string) => void; setEmiRate: (value: string) => void; setEmiYears: (value: string) => void; emi: number; totalPayment: number };
+  budget: BudgetPlan; setBudget: (value: BudgetPlan | ((current: BudgetPlan) => BudgetPlan)) => void;
   marketFilter: string; setMarketFilter: (value: string) => void;
   saved: string[]; onToggleSaved: (id: string) => void;
 }) {
@@ -512,14 +590,47 @@ function DomainPage({ domain, items, onService, onNavigate, emi, marketFilter, s
   const IconComponent = pageIcons[domain];
   const domainClasses = domainClass[domain];
   return <>
-    <div className={`domain-hero ${domainClasses}`}><div className="domain-hero-icon"><IconComponent size={24} /></div><div><div className="eyebrow">{domain.toUpperCase()} HUB</div><h1>{domain}, made easier.</h1><p>{info.description}</p></div><div className="domain-hero-side"><span>{info.count}</span><span>OneHub sample directory</span></div></div>
-    <div className="domain-feature-row">{(domain === "Education" ? ["Scholarships", "Courses", "Internships", "Exam resources"] : domain === "Finance" ? ["Budget planner", "Loan guides", "Insurance", "Money tools"] : domain === "Healthcare" ? ["Doctors", "Clinics", "Labs", "Health resources"] : ["Market prices", "Weather", "Crop resources", "Marketplace"]).map((label, index) => <button key={label} onClick={() => { if (domain === "Finance" && index === 3) document.getElementById("emi-tool")?.scrollIntoView({ behavior: "smooth" }); else if (domain === "Agriculture") setMarketFilter(index === 0 ? "price" : ""); else onNavigate("Search results"); }}><span className={`feature-dot dot-${index}`} />{label}<ArrowRight size={14} /></button>)}</div>
-    {domain === "Agriculture" && <section className="section-block market-section"><div className="section-heading"><div><div className="eyebrow">MARKET SNAPSHOT</div><h2>Mandi prices</h2></div><span className="sample-chip">Sample data · not live</span></div><div className="table-scroll"><table className="data-table"><thead><tr><th>Crop</th><th>Market</th><th>Min price / qtl</th><th>Max price / qtl</th><th>Modal price / qtl</th><th>Updated</th></tr></thead><tbody>{marketPrices.filter((row) => !marketFilter || row.crop.toLowerCase().includes(marketFilter.toLowerCase()) || marketFilter === "price").map((row) => <tr key={row.crop}><td><strong>{row.crop}</strong></td><td>{row.market}</td><td>{currency.format(row.minimum)}</td><td>{currency.format(row.maximum)}</td><td><strong>{currency.format(row.modal)}</strong></td><td>{row.updated}</td></tr>)}</tbody></table></div><p className="table-note">Illustrative values only. Check your local mandi or official market source before making decisions.</p></section>}
+    <div className={`domain-hero ${domainClasses}`}><div className="domain-hero-icon"><IconComponent size={24} /></div><div><div className="eyebrow">{domain.toUpperCase()} HUB</div><h1>{domain}, made easier.</h1><p>{info.description}</p></div><div className="domain-hero-side"><span>{items.length} sample {items.length === 1 ? "listing" : "listings"}</span><span>OneHub sample directory</span></div></div>
+    <div className="domain-feature-row">{domainFeatures[domain].map((label, index) => <button key={label} onClick={() => {
+      if (domain === "Finance" && index === 0) document.getElementById("budget-tool")?.scrollIntoView({ behavior: "smooth" });
+      else if (domain === "Finance" && index === 3) document.getElementById("emi-tool")?.scrollIntoView({ behavior: "smooth" });
+      else if (domain === "Agriculture" && index === 0) { setMarketFilter(""); document.getElementById("market-snapshot")?.scrollIntoView({ behavior: "smooth" }); }
+      else onFeatureSearch(domain, featureCategories[domain][index]);
+    }}><span className={`feature-dot dot-${index}`} />{label}<ArrowRight size={14} /></button>)}</div>
+    {domain === "Agriculture" && <section className="section-block market-section" id="market-snapshot"><div className="section-heading"><div><div className="eyebrow">MARKET SNAPSHOT</div><h2>Mandi prices</h2></div><span className="sample-chip">Sample data · not live</span></div><label className="market-filter"><Search size={16} /><input value={marketFilter} onChange={(event) => setMarketFilter(event.target.value)} placeholder="Filter by crop or market" aria-label="Filter mandi prices by crop or market" /></label><div className="table-scroll"><table className="data-table"><thead><tr><th>Crop</th><th>Market</th><th>Min price / qtl</th><th>Max price / qtl</th><th>Modal price / qtl</th><th>Updated</th></tr></thead><tbody>{marketPrices.filter((row) => !marketFilter || row.crop.toLowerCase().includes(marketFilter.toLowerCase()) || row.market.toLowerCase().includes(marketFilter.toLowerCase())).map((row) => <tr key={row.crop}><td><strong>{row.crop}</strong></td><td>{row.market}</td><td>{currency.format(row.minimum)}</td><td>{currency.format(row.maximum)}</td><td><strong>{currency.format(row.modal)}</strong></td><td>{row.updated}</td></tr>)}</tbody></table></div>{marketPrices.every((row) => !row.crop.toLowerCase().includes(marketFilter.toLowerCase()) && !row.market.toLowerCase().includes(marketFilter.toLowerCase())) && <EmptyState title="No market rows match" body="Try another crop or market name." />}<p className="table-note">Illustrative values only. Check your local mandi or official market source before making decisions.</p></section>}
+    {domain === "Finance" && <BudgetPlanner budget={budget} setBudget={setBudget} />}
     {domain === "Finance" && <section className="section-block" id="emi-tool"><div className="section-heading"><div><div className="eyebrow">PLAN WITH CLARITY</div><h2>EMI calculator</h2></div><span className="sample-chip">Illustrative estimate</span></div><div className="calculator-card"><div className="calculator-fields"><label>Loan amount <div className="input-prefix"><span>₹</span><input type="number" min="1" value={emi.emiPrincipal} onChange={(event) => emi.setEmiPrincipal(event.target.value)} /></div></label><label>Annual interest rate <div className="input-suffix"><input type="number" min="0" max="60" step="0.1" value={emi.emiRate} onChange={(event) => emi.setEmiRate(event.target.value)} /><span>%</span></div></label><label>Loan term <div className="input-suffix"><input type="number" min="1" max="40" value={emi.emiYears} onChange={(event) => emi.setEmiYears(event.target.value)} /><span>years</span></div></label></div><div className="emi-result"><span>Estimated monthly EMI</span><strong>{currency.format(emi.emi || 0)}</strong><div><span>Total interest</span><b>{currency.format(Math.max(0, emi.totalPayment - Number(emi.emiPrincipal)))}</b></div><div><span>Total repayment</span><b>{currency.format(emi.totalPayment || 0)}</b></div></div><p className="table-note">For learning only; actual lender terms, fees and repayment amounts may differ.</p></div></section>}
     <section className="section-block"><div className="section-heading"><div><div className="eyebrow">DISCOVER</div><h2>{domain === "Education" ? "Opportunities to explore" : domain === "Finance" ? "Tools and guides" : domain === "Healthcare" ? "Care near you" : "Resources and listings"}</h2></div><span className="last-updated">{items.length} listings</span></div><div className="service-grid">{items.map((service) => <ServiceCard key={service.id} service={service} onOpen={onService} saved={saved.includes(service.id)} onToggleSaved={onToggleSaved} />)}</div>{items.length === 0 && <EmptyState title="More listings are on the way" body="Try exploring another domain or using universal search." />}</section>
     {domain === "Healthcare" && <div className="health-note"><ShieldCheck size={18} /><span>OneHub does not provide medical advice. Sample providers and appointment times are not verified; contact a qualified healthcare professional for care.</span></div>}
     {domain === "Education" && <div className="health-note"><FileText size={18} /><span>Requirements and deadlines can change. Confirm eligibility and submission instructions with the official scholarship or institution before applying.</span></div>}
   </>;
+}
+
+function BudgetPlanner({ budget, setBudget }: { budget: BudgetPlan; setBudget: (value: BudgetPlan | ((current: BudgetPlan) => BudgetPlan)) => void }) {
+  const categories: Array<{ key: keyof BudgetPlan["categories"]; label: string }> = [
+    { key: "housing", label: "Housing" },
+    { key: "food", label: "Food & groceries" },
+    { key: "transport", label: "Transport" },
+    { key: "education", label: "Education" },
+    { key: "other", label: "Other spending" },
+  ];
+  const income = Math.max(0, Number(budget.income) || 0);
+  const planned = Object.values(budget.categories).reduce((total, amount) => total + Math.max(0, Number(amount) || 0), 0);
+  const balance = income - planned;
+  return <section className="section-block" id="budget-tool">
+    <div className="section-heading"><div><div className="eyebrow">PLAN YOUR MONTH</div><h2>Budget planner</h2></div><span className="sample-chip">Saved on this device</span></div>
+    <div className="calculator-card">
+      <div className="calculator-fields budget-fields">
+        <label>Monthly take-home income <div className="input-prefix"><span>₹</span><input type="number" min="0" value={budget.income} onChange={(event) => setBudget((current) => ({ ...current, income: event.target.value }))} /></div></label>
+        {categories.map(({ key, label }) => <label key={key}>{label} <div className="input-prefix"><span>₹</span><input type="number" min="0" value={budget.categories[key]} onChange={(event) => setBudget((current) => ({ ...current, categories: { ...current.categories, [key]: event.target.value } }))} /></div></label>)}
+      </div>
+      <div className={`budget-result ${balance < 0 ? "budget-result-over" : ""}`}>
+        <div><span>Estimated remaining</span><strong>{currency.format(balance)}</strong></div>
+        <div><span>Planned expenses</span><strong>{currency.format(planned)}</strong></div>
+        <p>{balance < 0 ? `Your planned expenses exceed income by ${currency.format(Math.abs(balance))}.` : `${currency.format(balance)} remains after your planned expenses.`} For personal planning only, not financial advice.</p>
+      </div>
+    </div>
+  </section>;
 }
 
 function SearchPage({ results, categories, query, domainFilter, setDomainFilter, categoryFilter, setCategoryFilter, locationFilter, setLocationFilter, maxPrice, setMaxPrice, onService, saved, onToggleSaved }: {
