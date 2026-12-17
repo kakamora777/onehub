@@ -1057,6 +1057,8 @@ function AuthPage({ client, user, role, ready, statusError, onAuthenticated }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [canResendConfirmation, setCanResendConfirmation] = useState(false);
+  const emailRedirectTo = `${window.location.origin}${window.location.pathname}`;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1064,19 +1066,21 @@ function AuthPage({ client, user, role, ready, statusError, onAuthenticated }: {
     setBusy(true);
     setError("");
     setNotice("");
+    setCanResendConfirmation(false);
     try {
       if (mode === "sign-up") {
         const { data, error: signUpError } = await client.auth.signUp({
           email: email.trim(),
           password,
-          options: { data: { full_name: name.trim() } },
+          options: { data: { full_name: name.trim() }, emailRedirectTo },
         });
         if (signUpError) throw signUpError;
         if (data.session) {
           setNotice("Your member account is ready.");
           onAuthenticated(data.session.user);
         } else {
-          setNotice("If this address is eligible, Supabase will email the next step. Confirm the address, then sign in.");
+          setCanResendConfirmation(true);
+          setNotice(`Supabase requires email confirmation before sign-in. Check ${email.trim()}'s inbox and spam folder. If no message arrives, the project owner may need to configure email delivery in Supabase.`);
         }
       } else {
         const { data, error: signInError } = await client.auth.signInWithPassword({ email: email.trim(), password });
@@ -1085,9 +1089,32 @@ function AuthPage({ client, user, role, ready, statusError, onAuthenticated }: {
       }
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Authentication failed. Try again.");
+      if (requestError instanceof Error && /email not confirmed/i.test(requestError.message)) {
+        setCanResendConfirmation(true);
+      }
     } finally {
       setBusy(false);
       setPassword("");
+    }
+  };
+
+  const resendConfirmation = async () => {
+    if (!client || !email.trim()) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const { error: resendError } = await client.auth.resend({
+        type: "signup",
+        email: email.trim(),
+        options: { emailRedirectTo },
+      });
+      if (resendError) throw resendError;
+      setNotice("If a confirmation is pending for this address, Supabase will resend the email. Check your inbox and spam folder.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Could not resend the confirmation email. Try again.");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -1109,6 +1136,7 @@ function AuthPage({ client, user, role, ready, statusError, onAuthenticated }: {
           {notice && <div className="auth-alert auth-notice" role="status">{notice}</div>}
           <button className="button button-primary" type="submit" disabled={!client || busy || !ready}>{busy ? "Please wait…" : mode === "sign-in" ? "Sign in" : "Create member account"} <ArrowRight size={15} /></button>
         </form>
+        {canResendConfirmation && <button className="auth-mode-toggle" type="button" disabled={busy || !email.trim()} onClick={() => void resendConfirmation()}>Resend confirmation email</button>}
         <button className="auth-mode-toggle" type="button" onClick={() => { setMode((current) => current === "sign-in" ? "sign-up" : "sign-in"); setError(""); setNotice(""); }}>{mode === "sign-in" ? "New to OneHub? Create an account" : "Already have an account? Sign in"}</button>
       </>}
       <div className="auth-security"><ShieldCheck size={16} /><span>New accounts are members by default. Admin access is granted only through trusted Supabase administration.</span></div>

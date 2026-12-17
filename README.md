@@ -36,9 +36,9 @@ Bundled services, providers, prices, market data and availability are illustrati
 
 ## Enable account sign-in
 
-1. Create a Supabase project and configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` as described below. Keep the publishable key public; never put a service-role key in the app.
+1. Create a Supabase project and configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` as described below. Set Supabase Auth's Site URL and allowed redirect URLs to the deployed OneHub URL; the sign-up flow redirects confirmation links back to the current app page. Keep the publishable key public; never put a service-role key in the app.
 2. Apply the migrations with `supabase db push`. The auth-profile migration creates each new user's `member` profile from Supabase Auth.
-3. Use the OneHub sign-up page with a valid email address and a password you choose. Confirm the email if Supabase requires it. There are no built-in `admin/admin` or `djay` credentials; `djay` by itself is not a valid email address.
+3. Use the OneHub sign-up page with a valid email address and a password you choose. This project requires email confirmation before first sign-in; check the inbox and spam folder, or use the page's resend-confirmation button. If Supabase does not deliver the message, configure a custom SMTP provider in Supabase Auth settings. There are no built-in `admin/admin` or `djay` credentials; `djay` by itself is not a valid email address.
 4. To grant your account admin access, first sign up, then run this in the Supabase SQL Editor as the project owner, replacing the example with the same verified email:
 
    ```sql
