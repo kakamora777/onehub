@@ -3,8 +3,8 @@ import {
   Activity, ArrowRight, ArrowUpRight, Award, Bell, BookOpen, Bookmark, BookmarkCheck, BriefcaseBusiness,
   CalendarDays, Check, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, ClipboardCheck,
   CloudSun, FileText, Filter, GraduationCap, HeartPulse, Home, Landmark, Leaf, LogOut,
-  Menu, MessageCircle, Search, Settings, ShieldCheck, SlidersHorizontal, Sprout, Stethoscope,
-  Store, Wallet, X, type LucideIcon,
+  Menu, MessageCircle, Moon, Search, Settings, ShieldCheck, SlidersHorizontal, Sprout, Stethoscope,
+  Store, Sun, Wallet, X, type LucideIcon,
 } from "lucide-react";
 import { domainInfo, domainNames, marketPrices, services as initialServices, type Domain, type Service } from "./data";
 
@@ -18,6 +18,7 @@ type Booking = { id: string; provider: string; date: string; time: string; statu
 type DocumentItem = { id: string; name: string; category: string; size: number; dataUrl: string; added: string };
 type Profile = { name: string; email: string; phone: string; location: string; education: string; interests: string; language: string };
 type AssistantMode = "local" | "gemini";
+type Theme = "light" | "dark";
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/+$/, "") ?? "";
 const supabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ?? "";
 
@@ -91,6 +92,7 @@ function App() {
     education: "Undergraduate · Engineering", interests: "Technology, scholarships, personal finance", language: "English",
   }, storageFailure);
   const [role, setRole] = useLocalState<Role>("onehub:role", "member", storageFailure);
+  const [theme, setTheme] = useLocalState<Theme>("onehub:theme", "light", storageFailure);
   const [allServices, setAllServices] = useLocalState<(Service & { approvalStatus?: string })[]>("onehub:services", initialServices, storageFailure);
   const [dialog, setDialog] = useState<{ service: Service; type: "details" | "apply" | "book" } | null>(null);
   const [toast, setToast] = useState("");
@@ -363,14 +365,14 @@ function App() {
     if (page === "Notifications") return <NotificationsPage />;
     if (page === "My Documents") return <DocumentsPage documents={documents} uploadRef={uploadRef} onDelete={(id) => { setDocuments((current) => current.filter((document) => document.id !== id)); notify("Document deleted from this browser."); }} />;
     if (page === "AI Assistant") return <AssistantPage profileName={profile.name.split(" ")[0]} prompt={assistantPrompt} setPrompt={setAssistantPrompt} asked={assistantAsked} answer={assistantAnswer} serviceIds={assistantServiceIds} loading={assistantLoading} error={assistantError} mode={assistantMode} geminiConfigured={Boolean(supabaseUrl && supabasePublishableKey)} onAsk={askAssistant} items={visibleServices} onService={(service) => setDialog({ service, type: "details" })} />;
-    if (page === "Settings") return <SettingsPage profile={profile} role={role} setRole={(nextRole) => { setRole(nextRole); notify(`Demo view switched to ${nextRole}. This is not a permission boundary.`); }} onSubmit={submitProfile} onNavigate={navigate} />;
+    if (page === "Settings") return <SettingsPage profile={profile} role={role} setRole={(nextRole) => { setRole(nextRole); notify(`Demo view switched to ${nextRole}. This is not a permission boundary.`); }} theme={theme} onThemeChange={setTheme} onSubmit={submitProfile} onNavigate={navigate} />;
     if (page === "Admin dashboard") return <AdminPage services={allServices} onApprove={approveService} onDelete={(id) => { setAllServices((current) => current.filter((service) => service.id !== id)); notify("Listing removed from the demo directory."); }} onServiceCreate={(event) => addService(event, false)} values={{ newServiceName, setNewServiceName, newServiceDomain, setNewServiceDomain, newServiceDescription, setNewServiceDescription, newServicePrice, setNewServicePrice, newServiceCategory, setNewServiceCategory }} />;
     if (page === "Provider dashboard") return <ProviderPage services={allServices.filter((service) => service.provider === `${profile.name} · provider`)} onServiceCreate={(event) => addService(event, true)} values={{ newServiceName, setNewServiceName, newServiceDomain, setNewServiceDomain, newServiceDescription, setNewServiceDescription, newServicePrice, setNewServicePrice, newServiceCategory, setNewServiceCategory }} />;
     return null;
   };
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-theme={theme}>
       {mobileNav && <button className="mobile-backdrop" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
       <aside className={`sidebar ${mobileNav ? "sidebar-open" : ""}`}>
         <div className="brand-row">
@@ -409,6 +411,7 @@ function App() {
             <kbd>⌘ K</kbd>
           </form>
           <div className="top-actions">
+            <button className="icon-button theme-toggle" type="button" onClick={() => setTheme((current) => current === "light" ? "dark" : "light")} aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`} aria-pressed={theme === "dark"} title={`Switch to ${theme === "light" ? "dark" : "light"} mode`}>{theme === "light" ? <Moon size={18} /> : <Sun size={18} />}</button>
             <button className="icon-button notification-button" aria-label="Notifications" onClick={() => navigate("Notifications")}><Bell size={19} /><i /></button>
             <div className="profile-menu-wrap">
               <button className="top-profile" onClick={() => setProfileMenu((open) => !open)} aria-expanded={profileMenu}>
@@ -610,12 +613,13 @@ function AssistantPage({ profileName, prompt, setPrompt, asked, answer, serviceI
       <aside className="assistant-side"><div className="content-card"><div className="eyebrow">TRY ASKING</div>{["I'm an engineering student. What can I explore?", "Show me affordable checkup listings", "How do I compare education loans?"].map((item) => <button key={item} onClick={() => onAsk(item)} disabled={loading}>{item}<ArrowUpRight size={15} /></button>)}</div><div className="assistant-trust"><ShieldCheck size={19} /><strong>Grounded, careful discovery</strong><span>Gemini receives only your question and public sample listings—never profile or document data. Always verify provider and official-source details.</span></div></aside></div>
   </>;
 }
-function SettingsPage({ profile, role, setRole, onSubmit, onNavigate }: { profile: Profile; role: Role; setRole: (role: Role) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onNavigate: (page: AppPage) => void }) {
+function SettingsPage({ profile, role, setRole, theme, onThemeChange, onSubmit, onNavigate }: { profile: Profile; role: Role; setRole: (role: Role) => void; theme: Theme; onThemeChange: (theme: Theme) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onNavigate: (page: AppPage) => void }) {
   return <><PageHeading eyebrow="YOUR ONEHUB" title="Profile & settings" description="Keep your profile useful for discovery. Changes are saved locally in this demo browser." />
     <div className="settings-layout"><form className="content-card settings-form" onSubmit={onSubmit}><div className="settings-card-heading"><div className="avatar avatar-large">{profile.name.split(" ").map((part) => part[0]).slice(0, 2).join("")}</div><div><h3>Your profile</h3><span>Personal information</span></div></div>
       <div className="form-grid"><label>Full name<input name="name" defaultValue={profile.name} required /></label><label>Email address<input name="email" type="email" defaultValue={profile.email} /></label><label>Phone number<input name="phone" type="tel" defaultValue={profile.phone} placeholder="+91" /></label><label>Location<input name="location" defaultValue={profile.location} placeholder="City, state" /></label><label>Education<input name="education" defaultValue={profile.education} placeholder="Course or qualification" /></label><label>Preferred language<select name="language" defaultValue={profile.language}><option>English</option><option>Hindi</option><option>Kannada</option><option>Tamil</option></select></label><label className="form-full">Interests<input name="interests" defaultValue={profile.interests} placeholder="Separate interests with commas" /></label></div><button className="button button-primary" type="submit">Save profile <Check size={16} /></button>
     </form>
-    <aside className="settings-aside"><div className="content-card"><div className="eyebrow">DEMO ROLE VIEW</div><h3>Preview a workspace</h3><p>Role switching is only a UI preview. It does not create access control or protect data.</p><label>Workspace role<select value={role} onChange={(event) => setRole(event.target.value as Role)}><option value="member">Member</option><option value="provider">Provider</option><option value="admin">Admin</option></select></label>{role !== "member" && <button className="button button-outline role-link" onClick={() => onNavigate(role === "admin" ? "Admin dashboard" : "Provider dashboard")}>Open {role} dashboard <ArrowRight size={15} /></button>}</div>
+    <aside className="settings-aside"><div className="content-card appearance-card"><div className="eyebrow">APPEARANCE</div><h3>Choose your theme</h3><p>Light mode is the default. Your choice is saved on this device.</p><div className="theme-options" role="group" aria-label="Color theme"><button className={`theme-option ${theme === "light" ? "theme-option-active" : ""}`} type="button" aria-pressed={theme === "light"} onClick={() => onThemeChange("light")}><Sun size={17} /><span>Light<small>Day</small></span></button><button className={`theme-option ${theme === "dark" ? "theme-option-active" : ""}`} type="button" aria-pressed={theme === "dark"} onClick={() => onThemeChange("dark")}><Moon size={17} /><span>Dark<small>Night</small></span></button></div></div>
+    <div className="content-card"><div className="eyebrow">DEMO ROLE VIEW</div><h3>Preview a workspace</h3><p>Role switching is only a UI preview. It does not create access control or protect data.</p><label>Workspace role<select value={role} onChange={(event) => setRole(event.target.value as Role)}><option value="member">Member</option><option value="provider">Provider</option><option value="admin">Admin</option></select></label>{role !== "member" && <button className="button button-outline role-link" onClick={() => onNavigate(role === "admin" ? "Admin dashboard" : "Provider dashboard")}>Open {role} dashboard <ArrowRight size={15} /></button>}</div>
     <div className="privacy-banner privacy-small"><ShieldCheck size={17} /><div><strong>Your data stays on this device</strong><p>This demo does not connect to a backend or sync across devices.</p></div></div></aside></div>
   </>;
 }

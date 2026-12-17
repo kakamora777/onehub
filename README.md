@@ -16,6 +16,7 @@ Create a production build with `npm run build`; preview it with `npm run preview
 ## What works in this MVP
 
 - Responsive overview, domain pages, sidebar navigation and cross-domain search with domain, category, location and maximum-price filters.
+- Light mode by default, with a persistent black-and-purple dark theme available in the header and Settings.
 - Demo profile editing, service shortlisting, draft education applications, appointment requests, cancellation requests, notifications and sample transaction states.
 - Education opportunity discovery, a working EMI calculator, healthcare provider discovery and sample agriculture market prices.
 - A guided discovery assistant with local sample matching by default and an optional Gemini integration through a Supabase Edge Function.
