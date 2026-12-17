@@ -1,0 +1,77 @@
+# OneHub
+
+OneHub is a responsive React + TypeScript + Tailwind starter for discovering education, finance, healthcare and agriculture services in one connected experience.
+
+## Run locally
+
+Requirements: Node.js 20.19+ or 22.12+, npm.
+
+```bash
+npm install
+npm run dev
+```
+
+Create a production build with `npm run build`; preview it with `npm run preview`.
+
+## What works in this MVP
+
+- Responsive overview, domain pages, sidebar navigation and cross-domain search with domain, category, location and maximum-price filters.
+- Demo profile editing, service shortlisting, draft education applications, appointment requests, cancellation requests, notifications and sample transaction states.
+- Education opportunity discovery, a working EMI calculator, healthcare provider discovery and sample agriculture market prices.
+- A guided discovery assistant with local sample matching by default and an optional Gemini integration through a Supabase Edge Function.
+- Local provider submissions and admin moderation/listing management, including the pending-review visibility rule.
+- Document selection, preview and deletion using this browser's local storage.
+- Browser persistence for demo profile, role, saved services, drafts, bookings, custom listings and documents.
+
+## Demo and production boundaries
+
+By default the application does **not** connect to Supabase or any external provider. Its profile and role selection are not authentication or authorization; demo records live in local storage and can be changed by the browser user. Documents are stored as data URLs in local storage (up to 1.5 MB per file), not in a secure vault. Do not upload sensitive files.
+
+Bundled services, providers, prices, market data and availability are illustrative sample data and are not verified offers, live market prices, medical advice or confirmed appointment availability. The application does not submit government or provider applications, book external appointments, or charge or record real payments. Use official sources and contact providers directly.
+
+## Enable Gemini
+
+The assistant calls Gemini only through `supabase/functions/assistant`; the Gemini API key is never put in browser code. The function receives the user's question and a small set of public sample listing fields. It does not receive profile details or documents. Without Supabase client settings, the UI stays in local sample-matching mode. A configured browser endpoint means only that settings are present; the function and Gemini secret must also be deployed.
+
+1. Create a Supabase project and a Gemini API key in Google AI Studio. Do not commit the Gemini key or add it to a `VITE_` variable.
+2. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` using the project's public URL and default publishable API key.
+3. Configure the Edge Function secrets for the origins you will actually serve:
+
+   ```bash
+   supabase secrets set GEMINI_API_KEY=your-server-side-key GEMINI_MODEL=gemini-4-neon APP_ALLOWED_ORIGINS=http://localhost:5173,https://your-domain.example
+   supabase functions deploy assistant
+   ```
+
+4. Restart `npm run dev`. The AI Assistant page shows Gemini errors rather than silently presenting a local response when a configured request fails.
+
+The Edge Function checks the request method, origin, prompt length and payload size, validates catalog records, constrains generated service IDs to the supplied catalog, and uses a server-side timeout. It uses Supabase's `publishable` auth mode with `verify_jwt = false` because publishable API keys are not user JWTs; this requires the default publishable API key, **not** a signed-in user. For a public launch, add effective per-user/IP rate limits, usage quotas/alerts, abuse controls and a real authentication policy (for example, require a Supabase user JWT); configure Supabase/Google billing limits and review privacy/retention requirements. Model instructions and filters reduce risk but do not guarantee factual answers.
+
+## Launch the web app
+
+`vercel.json` configures the Vite build and SPA fallback. Import the repository into Vercel, set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in the deployment's environment settings, and deploy. Configure the Gemini Edge Function's `APP_ALLOWED_ORIGINS` to include the final HTTPS origin, then add a custom domain you own in the Vercel project and follow the DNS records Vercel gives you.
+
+I could not verify `inehub.dev`: it failed DNS/connection when checked. No public deployment or domain change has been performed from this repository; a hosting account and control of the intended domain are required.
+
+## Supabase foundation
+
+`supabase/migrations/202612170001_initial_schema.sql` defines an initial PostgreSQL model for profiles, domains/categories, providers/services, education and finance listings, appointments, agricultural listings/prices, applications, private documents, saved services, orders, payments, refunds, notifications, reviews and audit logs. It enables row-level security and includes starter policies and indexes.
+
+The schema is a foundation, not a production security review. Before connecting it to a Supabase project:
+
+1. Review and test every RLS policy, especially provider/admin review and order/payment transitions. Do not let clients set privileged roles or payment outcomes.
+2. Create private Storage buckets and policies for documents; persist only storage paths in the database. Do not move browser demo documents into a public bucket.
+3. Use Supabase Auth for accounts and Edge Functions or another trusted server for privileged status changes, provider verification, application submissions and payment-provider webhooks.
+4. Configure real, verified content sources and operational monitoring before publishing live offers, appointments or market data.
+5. Keep `VITE_SUPABASE_PUBLISHABLE_KEY` public and scoped by RLS. Never put a Supabase secret/service-role key or Gemini API key in browser code.
+
+## Project structure
+
+```text
+src/
+  App.tsx       Main views, navigation and demo/Gemini assistant workflows
+  data.ts       Clearly labeled sample directory and market snapshot
+  styles.css    Tailwind base plus responsive OneHub design system
+supabase/
+  functions/    Server-side Gemini assistant
+  migrations/   Initial relational schema and RLS policies
+```
