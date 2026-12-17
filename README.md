@@ -18,7 +18,8 @@ Create a production build with `npm run build`; preview it with `npm run preview
 - Responsive overview, domain pages, sidebar navigation and cross-domain search with common-query aliases plus domain, category, location and maximum-price filters. Searches without a sample match can fall through to the AI assistant.
 - Light mode by default, with a persistent black-and-purple dark theme available in the header and Settings.
 - Demo profile editing, service shortlisting, draft education applications, appointment requests, cancellation requests, notifications and sample transaction states.
-- Education opportunity discovery, a saved monthly budget planner, working EMI calculator, healthcare provider discovery and crop/market-filtered sample agriculture prices.
+- Education pathways for degree, intermediate/PUC and school learners, with filters for resource type, board, class, exam year and regulation. Sample listings cover internships, hackathons, certificates, scholarships, PYQ indexes, revision guides and syllabus references; official papers and links still need verification.
+- A saved monthly budget planner, working EMI calculator, healthcare provider discovery and crop/market-filtered sample agriculture prices.
 - Sample agriculture scheme guidance, clearly labeled as unverified navigation information rather than an application or official offer.
 - A guided discovery assistant with local sample matching by default and an optional Gemini integration through a Supabase Edge Function. With the cache migration applied, generated answers can be reused for 30 days; only a hash and answer are stored, not the original query text.
 - Local provider submissions and admin moderation/listing management, including the pending-review visibility rule.
@@ -27,9 +28,31 @@ Create a production build with `npm run build`; preview it with `npm run preview
 
 ## Demo and production boundaries
 
-By default the application does **not** connect to Supabase or any external provider. Its profile and role selection are not authentication or authorization; demo records live in local storage and can be changed by the browser user. Documents are stored as data URLs in local storage (up to 1.5 MB per file), not in a secure vault. Do not upload sensitive files.
+The app opens on a standalone sign-in screen and requires authentication before showing the workspace. Configure Supabase to enable sign-in and member registration; without it, the workspace remains locked and the page explains which settings are missing. The account role comes from the protected `profiles` table; new accounts are members by default, and the browser cannot assign itself admin access.
+
+The rest of the app is still a demo. Profile details, saved items, draft applications, bookings, budgets and documents are stored in browser local storage (separated by signed-in account on that browser), not synced to a backend or protected like a secure vault. Documents are stored as data URLs (up to 1.5 MB per file). Do not upload sensitive files.
 
 Bundled services, providers, prices, market data and availability are illustrative sample data and are not verified offers, live market prices, medical advice or confirmed appointment availability. The application does not submit government or provider applications, book external appointments, or charge or record real payments. Use official sources and contact providers directly.
+
+## Enable account sign-in
+
+1. Create a Supabase project and configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` as described below. Keep the publishable key public; never put a service-role key in the app.
+2. Apply the migrations with `supabase db push`. The auth-profile migration creates each new user's `member` profile from Supabase Auth.
+3. Use the OneHub sign-up page with a valid email address and a password you choose. Confirm the email if Supabase requires it. There are no built-in `admin/admin` or `djay` credentials; `djay` by itself is not a valid email address.
+4. To grant your account admin access, first sign up, then run this in the Supabase SQL Editor as the project owner, replacing the example with the same verified email:
+
+   ```sql
+   update public.profiles as profile
+   set role = 'admin'
+   from auth.users as account
+   where profile.user_id = account.id
+     and account.email = 'you@example.com'
+     and account.email_confirmed_at is not null;
+   ```
+
+   The join uses the email owned by Supabase Auth, not the editable profile email. Confirm that exactly one profile row was updated. Sign out and back in to refresh the role. Never expose the SQL Editor or service-role key to browser users.
+
+The authentication screen remains disabled until the Supabase URL and publishable key are configured. Account identity and role are authenticated, but service management, profile details and documents are still demo-only and are not yet backed by Supabase.
 
 ## Enable Gemini
 
@@ -37,7 +60,7 @@ The assistant calls Gemini only through `supabase/functions/assistant`; the Gemi
 
 1. Create a Supabase project and a Gemini API key in Google AI Studio. Do not commit the Gemini key or add it to a `VITE_` variable.
 2. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` using the project's public URL and default publishable API key.
-3. Apply the migrations with `supabase db push` so the private `assistant_query_cache` table exists before deploying the function.
+3. Apply the migrations with `supabase db push` so the auth profile trigger and private `assistant_query_cache` table exist before deploying the function.
 4. Configure the Edge Function secrets for the origins you will actually serve:
 
    ```bash
@@ -59,7 +82,7 @@ I could not verify `inehub.dev`: it failed DNS/connection when checked. No publi
 
 ## Supabase foundation
 
-`supabase/migrations/202612170001_initial_schema.sql` defines an initial PostgreSQL model for profiles, domains/categories, providers/services, education and finance listings, appointments, agricultural listings/prices, applications, private documents, saved services, orders, payments, refunds, notifications, reviews and audit logs. It enables row-level security and includes starter policies and indexes.
+`supabase/migrations/202612170001_initial_schema.sql` defines an initial PostgreSQL model for profiles, domains/categories, providers/services, education and finance listings, appointments, agricultural listings/prices, applications, private documents, saved services, orders, payments, refunds, notifications, reviews and audit logs. `202612170003_auth_profiles.sql` creates a member profile whenever Supabase Auth creates an account. The schema enables row-level security and includes starter policies and indexes.
 
 The schema is a foundation, not a production security review. Before connecting it to a Supabase project:
 

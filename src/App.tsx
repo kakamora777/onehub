@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import {
   Activity, ArrowRight, ArrowUpRight, Award, Bell, BookOpen, Bookmark, BookmarkCheck, BriefcaseBusiness,
   CalendarDays, Check, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, ClipboardCheck,
@@ -6,12 +6,14 @@ import {
   Menu, MessageCircle, Moon, Search, Settings, ShieldCheck, SlidersHorizontal, Sprout, Stethoscope,
   Store, Sun, Wallet, X, type LucideIcon,
 } from "lucide-react";
+import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { domainInfo, domainNames, marketPrices, services as initialServices, type Domain, type Service } from "./data";
+import { isSupabaseConfigured, supabaseClient } from "./supabase";
 
 type AppPage =
   | "Overview" | "Explore Domains" | Domain | "My Applications" | "My Bookings"
   | "My Transactions" | "Saved Services" | "Notifications" | "My Documents"
-  | "AI Assistant" | "Settings" | "Admin dashboard" | "Provider dashboard" | "Search results";
+  | "AI Assistant" | "Settings" | "Admin dashboard" | "Provider dashboard" | "Search results" | "Sign in";
 type Role = "member" | "provider" | "admin";
 type Application = { id: string; service: string; domain: Domain; date: string; status: string };
 type Booking = { id: string; provider: string; date: string; time: string; status: string };
@@ -45,13 +47,13 @@ const navGroups = [
   ["Notifications", "My Documents", "AI Assistant", "Settings"],
 ] as const;
 const domainFeatures: Record<Domain, string[]> = {
-  Education: ["Scholarships", "Courses", "Internships", "Exam resources"],
+  Education: ["Internships", "Hackathons", "Online certificates", "Scholarships", "PYQ papers", "Important questions", "Syllabus & regulations"],
   Finance: ["Budget planner", "Loan guides", "Insurance", "EMI calculator"],
   Healthcare: ["Doctors", "Clinics", "Labs", "Health resources"],
   Agriculture: ["Market prices", "Weather", "Crop resources", "Marketplace", "Government schemes"],
 };
 const featureCategories: Record<Domain, string[]> = {
-  Education: ["Scholarship", "Course", "Internship", "Exam preparation"],
+  Education: ["Internship", "Hackathons", "Online certificates", "Scholarship", "Previous-year papers (PYQ)", "Important questions", "Syllabus & regulations"],
   Finance: ["Money tools", "Loans", "Financial literacy", "Money tools"],
   Healthcare: ["Doctor", "Clinic", "Lab", "All categories"],
   Agriculture: ["All categories", "Weather", "Crop resources", "Marketplace", "Government schemes"],
@@ -76,6 +78,23 @@ const searchAliases: Record<string, string[]> = {
   doctors: ["doctor", "doctors", "physician", "medicine"],
   scheme: ["scheme", "schemes", "government", "program", "support"],
   schemes: ["scheme", "schemes", "government", "program", "support"],
+  pyq: ["pyq", "previous-year", "previous", "question", "papers"],
+  papers: ["papers", "paper", "question", "pyq"],
+  hackathon: ["hackathon", "hackathons"],
+  hackathons: ["hackathon", "hackathons"],
+  certificate: ["certificate", "certificates", "certification", "online"],
+  certificates: ["certificate", "certificates", "certification", "online"],
+  certs: ["certificate", "certificates", "certification", "online"],
+  inter: ["intermediate", "puc", "pre-university"],
+  intermediate: ["intermediate", "puc", "pre-university"],
+  ssc: ["ssc", "sslc", "class", "10"],
+  sslc: ["sslc", "ssc", "class", "10"],
+  puc: ["puc", "intermediate", "pre-university"],
+  cbse: ["cbse"],
+  syllabus: ["syllabus", "curriculum", "regulation"],
+  regulation: ["regulation", "scheme", "curriculum"],
+  regulations: ["regulation", "scheme", "curriculum"],
+  "important": ["important", "revision", "questions"],
   bangalore: ["bangalore", "bengaluru"],
   bengaluru: ["bengaluru", "bangalore"],
   mysore: ["mysore", "mysuru"],
@@ -89,21 +108,40 @@ function searchTokens(query: string) {
 }
 
 function useLocalState<T>(key: string, initialValue: T, onStorageError: () => void) {
-  const [value, setValue] = useState<T>(() => {
+  const initialValueRef = useRef(initialValue);
+  initialValueRef.current = initialValue;
+  const load = (storageKey: string) => {
     try {
-      const saved = window.localStorage.getItem(key);
-      return saved ? (JSON.parse(saved) as T) : initialValue;
+      const saved = window.localStorage.getItem(storageKey);
+      return saved ? (JSON.parse(saved) as T) : initialValueRef.current;
     } catch {
-      return initialValue;
+      return initialValueRef.current;
     }
-  });
+  };
+  const [entry, setEntry] = useState(() => ({ key, value: load(key) }));
+  const value = entry.key === key ? entry.value : load(key);
+  const setValue = useCallback((update: T | ((current: T) => T)) => {
+    setEntry((current) => {
+      const currentValue = current.key === key ? current.value : load(key);
+      return {
+        key,
+        value: typeof update === "function"
+          ? (update as (previous: T) => T)(currentValue)
+          : update,
+      };
+    });
+  }, [key]);
   useEffect(() => {
+    if (entry.key !== key) {
+      setEntry({ key, value });
+      return;
+    }
     try {
       window.localStorage.setItem(key, JSON.stringify(value));
     } catch {
       onStorageError();
     }
-  }, [key, value]);
+  }, [entry, key, onStorageError, value]);
   return [value, setValue] as const;
 }
 
@@ -113,9 +151,16 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
 }
 
 function App() {
-  const [page, setPage] = useState<AppPage>("Overview");
+  const [page, setPage] = useState<AppPage>("Sign in");
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
+  const [authRole, setAuthRole] = useState<Role>("member");
+  const [authRoleLoading, setAuthRoleLoading] = useState(false);
+  const [authProfileError, setAuthProfileError] = useState("");
+  const [authStatusError, setAuthStatusError] = useState("");
+  const storageScope = authUser ? `account:${authUser.id}` : "guest";
   const [storageError, setStorageError] = useState(false);
-  const storageFailure = () => setStorageError(true);
+  const storageFailure = useCallback(() => setStorageError(true), []);
   const [mobileNav, setMobileNav] = useState(false);
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
@@ -123,15 +168,15 @@ function App() {
   const [categoryFilter, setCategoryFilter] = useState("All categories");
   const [locationFilter, setLocationFilter] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
-  const [saved, setSaved] = useLocalState<string[]>("onehub:saved", ["s-scholarship-tech", "s-checkup"], storageFailure);
-  const [applications, setApplications] = useLocalState<Application[]>("onehub:applications", [
+  const [saved, setSaved] = useLocalState<string[]>(authUser ? `onehub:${storageScope}:saved` : "onehub:saved", ["s-scholarship-tech", "s-checkup"], storageFailure);
+  const [applications, setApplications] = useLocalState<Application[]>(authUser ? `onehub:${storageScope}:applications` : "onehub:applications", [
     { id: "APP-24018", service: "National STEM Scholars Program", domain: "Education", date: "12 Dec 2026", status: "In progress" },
   ], storageFailure);
-  const [bookings, setBookings] = useLocalState<Booking[]>("onehub:bookings", [
+  const [bookings, setBookings] = useLocalState<Booking[]>(authUser ? `onehub:${storageScope}:bookings` : "onehub:bookings", [
     { id: "BK-1032", provider: "Demo Community Clinic", date: "22 Dec 2026", time: "10:30 AM", status: "Request pending" },
   ], storageFailure);
-  const [documents, setDocuments] = useLocalState<DocumentItem[]>("onehub:documents", [], storageFailure);
-  const [profile, setProfile] = useLocalState<Profile>("onehub:profile", {
+  const [documents, setDocuments] = useLocalState<DocumentItem[]>(authUser ? `onehub:${storageScope}:documents` : "onehub:documents", [], storageFailure);
+  const [profile, setProfile] = useLocalState<Profile>(authUser ? `onehub:${storageScope}:profile` : "onehub:profile", {
     name: "OneHub Member", email: "", phone: "", location: "Bengaluru, Karnataka",
     education: "Undergraduate · Engineering", interests: "Technology, scholarships, personal finance", language: "English",
   }, storageFailure);
@@ -141,7 +186,6 @@ function App() {
   const [dialog, setDialog] = useState<{ service: Service; type: "details" | "apply" | "book" } | null>(null);
   const [toast, setToast] = useState("");
   const [profileMenu, setProfileMenu] = useState(false);
-  const [authDialog, setAuthDialog] = useState(false);
   const [assistantPrompt, setAssistantPrompt] = useState("");
   const [assistantAsked, setAssistantAsked] = useState(false);
   const [assistantAnswer, setAssistantAnswer] = useState("");
@@ -157,7 +201,7 @@ function App() {
   const [emiRate, setEmiRate] = useState("9.5");
   const [emiYears, setEmiYears] = useState("5");
   const [marketFilter, setMarketFilter] = useState("");
-  const [budget, setBudget] = useLocalState<BudgetPlan>("onehub:budget", {
+  const [budget, setBudget] = useLocalState<BudgetPlan>(authUser ? `onehub:${storageScope}:budget` : "onehub:budget", {
     income: "45000",
     categories: { housing: "15000", food: "8000", transport: "3000", education: "4000", other: "5000" },
   }, storageFailure);
@@ -168,8 +212,75 @@ function App() {
   const [newServiceCategory, setNewServiceCategory] = useState("Opportunity");
   const [toastTimer, setToastTimer] = useState<number | null>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
-  const [demoIdentityMigrated, setDemoIdentityMigrated] = useLocalState("onehub:migrations:generic-demo-identity", false, storageFailure);
+  const [demoIdentityMigrated, setDemoIdentityMigrated] = useLocalState(authUser ? `onehub:${storageScope}:migrations:generic-demo-identity` : "onehub:migrations:generic-demo-identity", false, storageFailure);
   const [schemeGuideMigrated, setSchemeGuideMigrated] = useLocalState("onehub:migrations:agriculture-scheme-guide", false, storageFailure);
+  const [educationCatalogMigrated, setEducationCatalogMigrated] = useLocalState("onehub:migrations:education-resource-catalog-v2", false, storageFailure);
+  const activeRole = authUser ? authRole : role;
+
+  useEffect(() => {
+    if (!supabaseClient) return;
+    let active = true;
+    const { data: { subscription } } = supabaseClient.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      setAuthUser(session?.user ?? null);
+      setAuthRole("member");
+      setAuthStatusError("");
+    });
+    void supabaseClient.auth.getSession().then(({ data, error }) => {
+      if (!active) return;
+      setAuthUser(data.session?.user ?? null);
+      if (error) setAuthStatusError(`Could not restore the sign-in session: ${error.message}`);
+      setAuthReady(true);
+    }).catch((error: unknown) => {
+      if (!active) return;
+      setAuthStatusError(`Could not restore the sign-in session: ${error instanceof Error ? error.message : "request failed"}`);
+      setAuthReady(true);
+    });
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (authReady && authUser && page === "Sign in") setPage("Overview");
+  }, [authReady, authUser, page]);
+
+  useEffect(() => {
+    if (!supabaseClient || !authUser) {
+      setAuthRole("member");
+      setAuthRoleLoading(false);
+      setAuthProfileError("");
+      return;
+    }
+    let active = true;
+    setAuthRoleLoading(true);
+    setAuthProfileError("");
+    void (async () => {
+      try {
+        const { data, error } = await supabaseClient.from("profiles").select("role, full_name, email").eq("user_id", authUser.id).single();
+        if (!active) return;
+        const roleFromProfile = data?.role;
+        setAuthRole(!error && (roleFromProfile === "admin" || roleFromProfile === "provider") ? roleFromProfile : "member");
+        if (!error && data) {
+          setProfile((current) => ({
+            ...current,
+            name: data.full_name || "OneHub Member",
+            email: data.email || authUser.email || "",
+          }));
+        } else setAuthProfileError(`Could not load your account role: ${error?.message || "profile not found"}. Access is limited to member.`);
+        setAuthRoleLoading(false);
+      } catch (error) {
+        if (!active) return;
+        setAuthRole("member");
+        setAuthProfileError(`Could not load your account role: ${error instanceof Error ? error.message : "request failed"}. Access is limited to member.`);
+        setAuthRoleLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [authUser, setProfile]);
 
   useEffect(() => {
     if (demoIdentityMigrated) return;
@@ -189,6 +300,33 @@ function App() {
   }, [schemeGuideMigrated, setAllServices, setSchemeGuideMigrated]);
 
   useEffect(() => {
+    if (educationCatalogMigrated) return;
+    const newEducationIds = new Set([
+      "s-hackathons", "s-certificates", "s-college-projects", "s-sslc-pyq",
+      "s-cbse-pyq", "s-puc-pyq", "s-school-important-questions", "s-puc-regulations",
+    ]);
+    const additions = initialServices.filter((service) => newEducationIds.has(service.id));
+    const educationMetadata = new Map(initialServices.filter((service) => service.domain === "Education").map((service) => [service.id, service]));
+    setAllServices((current) => {
+      const currentIds = new Set(current.map((service) => service.id));
+      const withMetadata = current.map((service) => {
+        const seeded = educationMetadata.get(service.id);
+        if (!seeded) return service;
+        return {
+          ...service,
+          educationAudience: service.educationAudience ?? seeded.educationAudience,
+          educationBoard: service.educationBoard ?? seeded.educationBoard,
+          educationClass: service.educationClass ?? seeded.educationClass,
+          educationYear: service.educationYear ?? seeded.educationYear,
+          educationRegulation: service.educationRegulation ?? seeded.educationRegulation,
+        };
+      });
+      return [...withMetadata, ...additions.filter((service) => !currentIds.has(service.id))];
+    });
+    setEducationCatalogMigrated(true);
+  }, [educationCatalogMigrated, setAllServices, setEducationCatalogMigrated]);
+
+  useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLocaleLowerCase() === "k") {
         event.preventDefault();
@@ -203,6 +341,20 @@ function App() {
     setToast(message);
     if (toastTimer) window.clearTimeout(toastTimer);
     setToastTimer(window.setTimeout(() => setToast(""), 3200));
+  };
+
+  const signOut = async () => {
+    if (!supabaseClient) return;
+    try {
+      const { error } = await supabaseClient.auth.signOut();
+      if (error) throw error;
+      setRole("member");
+      setAuthUser(null);
+      setPage("Sign in");
+      notify("You have signed out.");
+    } catch (error) {
+      notify(error instanceof Error ? `Sign out failed: ${error.message}` : "Sign out failed. Try again.");
+    }
   };
 
   const visibleServices = allServices.filter((service) => service.approvalStatus !== "Pending review");
@@ -236,6 +388,10 @@ function App() {
   const totalPayment = emi * months;
 
   const navigate = (nextPage: AppPage) => {
+    if (!authUser && nextPage !== "Sign in") {
+      setPage("Sign in");
+      return;
+    }
     setPage(nextPage);
     setMobileNav(false);
     setProfileMenu(false);
@@ -243,6 +399,15 @@ function App() {
       setSubmittedQuery("");
       setQuery("");
     }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const completeAuthentication = (user: User) => {
+    setAuthUser(user);
+    setAuthRole("member");
+    setPage("Overview");
+    setMobileNav(false);
+    setProfileMenu(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -335,7 +500,7 @@ function App() {
       name: cleanName,
       domain: newServiceDomain,
       category: newServiceCategory,
-      provider: role === "admin" ? "OneHub admin" : `${profile.name} · provider`,
+      provider: activeRole === "admin" ? "OneHub admin" : `${profile.name} · provider`,
       description: newServiceDescription.trim(),
       eligibility: "Confirm details with the provider",
       availability: "Provider confirmation required",
@@ -475,6 +640,7 @@ function App() {
   }, [askAssistant, page, searchResults.length, searchSubmission, submittedQuery]);
 
   const appContent = () => {
+    if (page === "Sign in") return <AuthPage client={supabaseClient} user={authUser} role={authRole} ready={authReady} statusError={authStatusError} onAuthenticated={completeAuthentication} />;
     if (page === "Overview") return <Overview profile={profile} services={visibleServices} savedCount={saved.length} applications={applications} bookings={bookings} onNavigate={navigate} onExplore={submitSearch} onService={(service) => setDialog({ service, type: "details" })} saved={saved} onToggleSaved={toggleSaved} />;
     if (page === "Explore Domains") return <ExploreDomains services={visibleServices} onNavigate={navigate} />;
     if (domainNames.includes(page as Domain)) return <DomainPage domain={page as Domain} items={visibleServices.filter((service) => service.domain === page)} onService={(service) => setDialog({ service, type: "details" })} onFeatureSearch={exploreFeature} emi={{ emiPrincipal, emiRate, emiYears, setEmiPrincipal, setEmiRate, setEmiYears, emi, totalPayment }} budget={budget} setBudget={setBudget} marketFilter={marketFilter} setMarketFilter={setMarketFilter} saved={saved} onToggleSaved={toggleSaved} />;
@@ -486,11 +652,19 @@ function App() {
     if (page === "Notifications") return <NotificationsPage />;
     if (page === "My Documents") return <DocumentsPage documents={documents} uploadRef={uploadRef} onDelete={(id) => { setDocuments((current) => current.filter((document) => document.id !== id)); notify("Document deleted from this browser."); }} />;
     if (page === "AI Assistant") return <AssistantPage profileName={profile.name.split(" ")[0]} prompt={assistantPrompt} setPrompt={setAssistantPrompt} asked={assistantAsked} answer={assistantAnswer} serviceIds={assistantServiceIds} loading={assistantLoading} error={assistantError} mode={assistantMode} cacheStatus={assistantCacheStatus} geminiConfigured={Boolean(supabaseUrl && supabasePublishableKey)} onAsk={askAssistant} items={visibleServices} onService={(service) => setDialog({ service, type: "details" })} />;
-    if (page === "Settings") return <SettingsPage profile={profile} role={role} setRole={(nextRole) => { setRole(nextRole); notify(`Demo view switched to ${nextRole}. This is not a permission boundary.`); }} theme={theme} onThemeChange={setTheme} onSubmit={submitProfile} onNavigate={navigate} />;
+    if (page === "Settings") return <SettingsPage profile={profile} role={authUser ? authRole : role} authenticated={Boolean(authUser)} authConfigured={isSupabaseConfigured} authRoleLoading={authRoleLoading} setRole={(nextRole) => { setRole(nextRole); notify(`Demo view switched to ${nextRole}. This is not a permission boundary.`); }} theme={theme} onThemeChange={setTheme} onSubmit={submitProfile} onNavigate={navigate} />;
+    if (page === "Admin dashboard" && isSupabaseConfigured && (!authUser || activeRole !== "admin")) return <EmptyState title="Admin access required" body="Sign in with an account that has admin access assigned through Supabase." action={<button className="button button-outline" onClick={() => navigate(authUser ? "Overview" : "Sign in")}>{authUser ? "Return to OneHub" : "Sign in"}</button>} />;
     if (page === "Admin dashboard") return <AdminPage services={allServices} onApprove={approveService} onDelete={(id) => { setAllServices((current) => current.filter((service) => service.id !== id)); notify("Listing removed from the demo directory."); }} onServiceCreate={(event) => addService(event, false)} values={{ newServiceName, setNewServiceName, newServiceDomain, setNewServiceDomain, newServiceDescription, setNewServiceDescription, newServicePrice, setNewServicePrice, newServiceCategory, setNewServiceCategory }} />;
+    if (page === "Provider dashboard" && isSupabaseConfigured && (!authUser || activeRole !== "provider")) return <EmptyState title="Provider access required" body="Sign in with a provider account to access this workspace." action={<button className="button button-outline" onClick={() => navigate(authUser ? "Overview" : "Sign in")}>{authUser ? "Return to OneHub" : "Sign in"}</button>} />;
     if (page === "Provider dashboard") return <ProviderPage services={allServices.filter((service) => service.provider === `${profile.name} · provider`)} onServiceCreate={(event) => addService(event, true)} values={{ newServiceName, setNewServiceName, newServiceDomain, setNewServiceDomain, newServiceDescription, setNewServiceDescription, newServicePrice, setNewServicePrice, newServiceCategory, setNewServiceCategory }} />;
     return null;
   };
+
+  if (!authUser) {
+    return <div className="auth-standalone" data-theme={theme}>
+      <AuthPage client={supabaseClient} user={null} role="member" ready={authReady} statusError={authStatusError} onAuthenticated={completeAuthentication} />
+    </div>;
+  }
 
   return (
     <div className="app-shell" data-theme={theme}>
@@ -516,7 +690,7 @@ function App() {
           <div className="help-card"><div className="help-icon"><CircleHelp size={17} /></div><div><strong>Need a hand?</strong><span>Visit the help center</span></div><ChevronRight size={16} className="help-arrow" /></div>
           <button className="sidebar-profile" onClick={() => { navigate("Settings"); }}>
             <div className="avatar">{profile.name.split(" ").map((part) => part[0]).slice(0, 2).join("")}</div>
-            <div className="profile-brief"><strong>{profile.name}</strong><span>{role === "member" ? "Member account" : `Demo ${role} view`}</span></div>
+            <div className="profile-brief"><strong>{profile.name}</strong><span>{authUser ? `${activeRole} account` : role === "member" ? "Member account" : `Demo ${role} view`}</span></div>
             <Settings size={16} className="profile-settings" />
           </button>
         </div>
@@ -534,17 +708,20 @@ function App() {
           <div className="top-actions">
             <button className="icon-button theme-toggle" type="button" onClick={() => setTheme((current) => current === "light" ? "dark" : "light")} aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`} aria-pressed={theme === "dark"} title={`Switch to ${theme === "light" ? "dark" : "light"} mode`}>{theme === "light" ? <Moon size={18} /> : <Sun size={18} />}</button>
             <button className="icon-button notification-button" aria-label="Notifications" onClick={() => navigate("Notifications")}><Bell size={19} /><i /></button>
+            {!authUser && page !== "Sign in" && <button className="button button-outline header-signin" onClick={() => navigate("Sign in")}>Sign in</button>}
             <div className="profile-menu-wrap">
               <button className="top-profile" onClick={() => setProfileMenu((open) => !open)} aria-expanded={profileMenu}>
                 <div className="avatar avatar-small">{profile.name.split(" ").map((part) => part[0]).slice(0, 2).join("")}</div><span className="top-profile-name">{profile.name.split(" ")[0]}</span><ChevronDown size={15} />
               </button>
-              {profileMenu && <div className="profile-dropdown"><div className="dropdown-heading">{profile.email}<small>Browser-only demo session</small></div><button onClick={() => navigate("Settings")}><Settings size={16} /> Profile & settings</button><button onClick={() => { setAuthDialog(true); setProfileMenu(false); }}><LogOut size={16} /> Sign in / create demo profile</button><div className="dropdown-note">No password or account is sent to a server.</div></div>}
+              {profileMenu && <div className="profile-dropdown"><div className="dropdown-heading">{authUser?.email || profile.email || "OneHub guest"}<small>{authUser ? `${activeRole} · Supabase account` : "Guest demo session"}</small></div><button onClick={() => navigate("Settings")}><Settings size={16} /> Profile & settings</button>{authUser ? <button onClick={() => { setProfileMenu(false); void signOut(); }}><LogOut size={16} /> Sign out</button> : <button onClick={() => navigate("Sign in")}><ShieldCheck size={16} /> Sign in / create account</button>}<div className="dropdown-note">{authUser ? "Demo records and documents remain browser-only." : "Create a real account when Supabase is configured."}</div></div>}
             </div>
           </div>
         </header>
         <main className="page-content">
           <div className="demo-banner"><span className="demo-dot" /> Demo environment <span>Sample listings · Local-only data · No real bookings, applications or payments</span></div>
           {storageError && <div className="storage-warning" role="alert">Browser storage is unavailable or full. Changes may not persist after you leave this page.</div>}
+          {authUser && authProfileError && <div className="storage-warning" role="alert">{authProfileError}</div>}
+          {authStatusError && <div className="storage-warning" role="alert">{authStatusError}</div>}
           {appContent()}
         </main>
         <footer className="site-footer"><span>© 2026 OneHub</span><span>Everything important. One connected experience.</span><button onClick={() => notify("This demo has no live integrations or verified providers.")}>About this demo</button></footer>
@@ -552,7 +729,6 @@ function App() {
 
       {page !== "AI Assistant" && <button className="assistant-launcher" onClick={() => navigate("AI Assistant")}><MessageCircle size={17} /><span>Ask OneHub</span></button>}
       {dialog && <ServiceDialog dialog={dialog} onClose={() => setDialog(null)} onApply={submitApplication} onBook={submitBooking} onNotify={notify} onApplyStart={(service) => setDialog({ service, type: "apply" })} onBookStart={(service) => setDialog({ service, type: "book" })} saved={saved} onToggleSaved={toggleSaved} />}
-      {authDialog && <AuthDialog profile={profile} onClose={() => setAuthDialog(false)} onSave={(name, email) => { setProfile((current) => ({ ...current, name, email })); setAuthDialog(false); notify("Demo profile saved on this device."); }} />}
       {toast && <div className="toast"><CheckCircle2 size={18} />{toast}</div>}
       <input ref={uploadRef} className="sr-only" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx" onChange={handleUpload} aria-label="Upload a private document" />
     </div>
@@ -634,18 +810,68 @@ function DomainPage({ domain, items, onService, onFeatureSearch, emi, budget, se
   const info = domainInfo[domain];
   const IconComponent = pageIcons[domain];
   const domainClasses = domainClass[domain];
+  const [educationPath, setEducationPath] = useState<"all" | "degree" | "intermediate" | "school">("all");
+  const [educationCategory, setEducationCategory] = useState("All resources");
+  const [educationBoard, setEducationBoard] = useState("All curricula");
+  const [educationClass, setEducationClass] = useState("All levels");
+  const [educationYear, setEducationYear] = useState("All years");
+  const [educationRegulation, setEducationRegulation] = useState("All regulations");
+  const educationBoards = [...new Set(items.map((item) => item.educationBoard).filter((value): value is string => Boolean(value)))].sort();
+  const educationClasses = [...new Set(items.map((item) => item.educationClass).filter((value): value is string => Boolean(value)))].sort();
+  const educationYears = [...new Set(items.map((item) => item.educationYear).filter((value): value is string => Boolean(value)))].sort((a, b) => Number(b) - Number(a));
+  const educationRegulations = [...new Set(items.map((item) => item.educationRegulation).filter((value): value is string => Boolean(value)))].sort();
+  const educationCategories = [...new Set(items.map((item) => item.category))].sort();
+  const educationItems = items.filter((item) =>
+    (!item.educationAudience || educationPath === "all" || item.educationAudience === educationPath)
+    && (educationCategory === "All resources" || item.category === educationCategory)
+    && (educationBoard === "All curricula" || item.educationBoard === educationBoard)
+    && (educationClass === "All levels" || item.educationClass === educationClass)
+    && (educationYear === "All years" || item.educationYear === educationYear)
+    && (educationRegulation === "All regulations" || item.educationRegulation === educationRegulation)
+  );
+  const setEducationPathAndClear = (path: typeof educationPath) => {
+    setEducationPath(path);
+    setEducationCategory("All resources");
+    setEducationBoard("All curricula");
+    setEducationClass("All levels");
+    setEducationYear("All years");
+    setEducationRegulation("All regulations");
+  };
+  const pathways = [
+    { key: "degree" as const, title: "Degree students", description: "Internships, hackathons, certificates, scholarships and projects." },
+    { key: "intermediate" as const, title: "Intermediate / PUC", description: "PYQ indexes, important questions and syllabus references." },
+    { key: "school" as const, title: "School students", description: "Board-wise papers, revision guides and curriculum references." },
+  ];
   return <>
     <div className={`domain-hero ${domainClasses}`}><div className="domain-hero-icon"><IconComponent size={24} /></div><div><div className="eyebrow">{domain.toUpperCase()} HUB</div><h1>{domain}, made easier.</h1><p>{info.description}</p></div><div className="domain-hero-side"><span>{items.length} sample {items.length === 1 ? "listing" : "listings"}</span><span>OneHub sample directory</span></div></div>
-    <div className="domain-feature-row">{domainFeatures[domain].map((label, index) => <button key={label} onClick={() => {
+    {domain === "Education" ? <section className="education-explorer section-block">
+      <div className="section-heading"><div><div className="eyebrow">CHOOSE YOUR PATH</div><h2>Find resources for your stage</h2></div><span className="sample-chip">Sample catalog</span></div>
+      <div className="education-path-grid">
+        <button className={`education-path-card ${educationPath === "all" ? "education-path-active" : ""}`} onClick={() => setEducationPathAndClear("all")}><strong>All learners</strong><span>Browse every education resource.</span><small>{items.length} sample listings</small></button>
+        {pathways.map((path) => <button key={path.key} className={`education-path-card ${educationPath === path.key ? "education-path-active" : ""}`} onClick={() => setEducationPathAndClear(path.key)}><strong>{path.title}</strong><span>{path.description}</span><small>{items.filter((item) => item.educationAudience === path.key).length} sample listings</small></button>)}
+      </div>
+      <div className="education-category-row" aria-label="Filter by resource type">
+        <button className={educationCategory === "All resources" ? "education-category-active" : ""} onClick={() => setEducationCategory("All resources")}>All resources</button>
+        {educationCategories.map((category) => <button key={category} className={educationCategory === category ? "education-category-active" : ""} onClick={() => setEducationCategory(category)}>{category}</button>)}
+      </div>
+      <div className="education-filter-grid">
+        <label>Board / curriculum<select value={educationBoard} onChange={(event) => setEducationBoard(event.target.value)}><option>All curricula</option>{educationBoards.map((board) => <option key={board}>{board}</option>)}</select></label>
+        <label>Class / level<select value={educationClass} onChange={(event) => setEducationClass(event.target.value)}><option>All levels</option>{educationClasses.map((level) => <option key={level}>{level}</option>)}</select></label>
+        <label>Exam year<select value={educationYear} onChange={(event) => setEducationYear(event.target.value)}><option>All years</option>{educationYears.map((year) => <option key={year}>{year}</option>)}</select></label>
+        <label>Regulation / scheme<select value={educationRegulation} onChange={(event) => setEducationRegulation(event.target.value)}><option>All regulations</option>{educationRegulations.map((regulation) => <option key={regulation}>{regulation}</option>)}</select></label>
+      </div>
+      <div className="education-data-note"><ShieldCheck size={17} /><span>PYQ and syllabus entries are sample indexes only—official papers, verified links and current board regulations are not hosted yet. Confirm material with your school, board or university.</span></div>
+      <button className="education-clear-button" onClick={() => setEducationPathAndClear("all")}>Clear education filters</button>
+    </section> : <div className="domain-feature-row">{domainFeatures[domain].map((label, index) => <button key={label} onClick={() => {
       if (domain === "Finance" && index === 0) document.getElementById("budget-tool")?.scrollIntoView({ behavior: "smooth" });
       else if (domain === "Finance" && index === 3) document.getElementById("emi-tool")?.scrollIntoView({ behavior: "smooth" });
       else if (domain === "Agriculture" && index === 0) { setMarketFilter(""); document.getElementById("market-snapshot")?.scrollIntoView({ behavior: "smooth" }); }
       else onFeatureSearch(domain, featureCategories[domain][index]);
-    }}><span className={`feature-dot dot-${index}`} />{label}<ArrowRight size={14} /></button>)}</div>
+    }}><span className={`feature-dot dot-${index}`} />{label}<ArrowRight size={14} /></button>)}</div>}
     {domain === "Agriculture" && <section className="section-block market-section" id="market-snapshot"><div className="section-heading"><div><div className="eyebrow">MARKET SNAPSHOT</div><h2>Mandi prices</h2></div><span className="sample-chip">Sample data · not live</span></div><label className="market-filter"><Search size={16} /><input value={marketFilter} onChange={(event) => setMarketFilter(event.target.value)} placeholder="Filter by crop or market" aria-label="Filter mandi prices by crop or market" /></label><div className="table-scroll"><table className="data-table"><thead><tr><th>Crop</th><th>Market</th><th>Min price / qtl</th><th>Max price / qtl</th><th>Modal price / qtl</th><th>Updated</th></tr></thead><tbody>{marketPrices.filter((row) => !marketFilter || row.crop.toLowerCase().includes(marketFilter.toLowerCase()) || row.market.toLowerCase().includes(marketFilter.toLowerCase())).map((row) => <tr key={row.crop}><td><strong>{row.crop}</strong></td><td>{row.market}</td><td>{currency.format(row.minimum)}</td><td>{currency.format(row.maximum)}</td><td><strong>{currency.format(row.modal)}</strong></td><td>{row.updated}</td></tr>)}</tbody></table></div>{marketPrices.every((row) => !row.crop.toLowerCase().includes(marketFilter.toLowerCase()) && !row.market.toLowerCase().includes(marketFilter.toLowerCase())) && <EmptyState title="No market rows match" body="Try another crop or market name." />}<p className="table-note">Illustrative values only. Check your local mandi or official market source before making decisions.</p></section>}
     {domain === "Finance" && <BudgetPlanner budget={budget} setBudget={setBudget} />}
     {domain === "Finance" && <section className="section-block" id="emi-tool"><div className="section-heading"><div><div className="eyebrow">PLAN WITH CLARITY</div><h2>EMI calculator</h2></div><span className="sample-chip">Illustrative estimate</span></div><div className="calculator-card"><div className="calculator-fields"><label>Loan amount <div className="input-prefix"><span>₹</span><input type="number" min="1" value={emi.emiPrincipal} onChange={(event) => emi.setEmiPrincipal(event.target.value)} /></div></label><label>Annual interest rate <div className="input-suffix"><input type="number" min="0" max="60" step="0.1" value={emi.emiRate} onChange={(event) => emi.setEmiRate(event.target.value)} /><span>%</span></div></label><label>Loan term <div className="input-suffix"><input type="number" min="1" max="40" value={emi.emiYears} onChange={(event) => emi.setEmiYears(event.target.value)} /><span>years</span></div></label></div><div className="emi-result"><span>Estimated monthly EMI</span><strong>{currency.format(emi.emi || 0)}</strong><div><span>Total interest</span><b>{currency.format(Math.max(0, emi.totalPayment - Number(emi.emiPrincipal)))}</b></div><div><span>Total repayment</span><b>{currency.format(emi.totalPayment || 0)}</b></div></div><p className="table-note">For learning only; actual lender terms, fees and repayment amounts may differ.</p></div></section>}
-    <section className="section-block"><div className="section-heading"><div><div className="eyebrow">DISCOVER</div><h2>{domain === "Education" ? "Opportunities to explore" : domain === "Finance" ? "Tools and guides" : domain === "Healthcare" ? "Care near you" : "Resources and listings"}</h2></div><span className="last-updated">{items.length} listings</span></div><div className="service-grid">{items.map((service) => <ServiceCard key={service.id} service={service} onOpen={onService} saved={saved.includes(service.id)} onToggleSaved={onToggleSaved} />)}</div>{items.length === 0 && <EmptyState title="More listings are on the way" body="Try exploring another domain or using universal search." />}</section>
+    <section className="section-block"><div className="section-heading"><div><div className="eyebrow">DISCOVER</div><h2>{domain === "Education" ? "Resources and opportunities" : domain === "Finance" ? "Tools and guides" : domain === "Healthcare" ? "Care near you" : "Resources and listings"}</h2></div><span className="last-updated">{domain === "Education" ? educationItems.length : items.length} listings</span></div><div className="service-grid">{(domain === "Education" ? educationItems : items).map((service) => <ServiceCard key={service.id} service={service} onOpen={onService} saved={saved.includes(service.id)} onToggleSaved={onToggleSaved} />)}</div>{(domain === "Education" ? educationItems : items).length === 0 && <EmptyState title="No resources match those filters" body="Try another board, class, exam year or resource type." />}</section>
     {domain === "Healthcare" && <div className="health-note"><ShieldCheck size={18} /><span>OneHub does not provide medical advice. Sample providers and appointment times are not verified; contact a qualified healthcare professional for care.</span></div>}
     {domain === "Education" && <div className="health-note"><FileText size={18} /><span>Requirements and deadlines can change. Confirm eligibility and submission instructions with the official scholarship or institution before applying.</span></div>}
   </>;
@@ -779,14 +1005,14 @@ function AssistantPage({ profileName, prompt, setPrompt, asked, answer, serviceI
       <aside className="assistant-side"><div className="content-card"><div className="eyebrow">TRY ASKING</div>{["I'm an engineering student. What can I explore?", "Show me affordable checkup listings", "How do I compare education loans?"].map((item) => <button key={item} onClick={() => onAsk(item)} disabled={loading}>{item}<ArrowUpRight size={15} /></button>)}</div><div className="assistant-trust"><ShieldCheck size={19} /><strong>Grounded, careful discovery</strong><span>When configured, Gemini receives your question and public sample listings, never your profile or documents. The database stores a hash and answer, not the original query. Avoid personal details; verify official sources.</span></div></aside></div>
   </>;
 }
-function SettingsPage({ profile, role, setRole, theme, onThemeChange, onSubmit, onNavigate }: { profile: Profile; role: Role; setRole: (role: Role) => void; theme: Theme; onThemeChange: (theme: Theme) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onNavigate: (page: AppPage) => void }) {
-  return <><PageHeading eyebrow="YOUR ONEHUB" title="Profile & settings" description="Keep your profile useful for discovery. Changes are saved locally in this demo browser." />
+function SettingsPage({ profile, role, authenticated, authConfigured, authRoleLoading, setRole, theme, onThemeChange, onSubmit, onNavigate }: { profile: Profile; role: Role; authenticated: boolean; authConfigured: boolean; authRoleLoading: boolean; setRole: (role: Role) => void; theme: Theme; onThemeChange: (theme: Theme) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onNavigate: (page: AppPage) => void }) {
+  return <><PageHeading eyebrow="YOUR ONEHUB" title="Profile & settings" description="Account identity is managed by Supabase. Other profile details are stored in this browser only." />
     <div className="settings-layout"><form className="content-card settings-form" onSubmit={onSubmit}><div className="settings-card-heading"><div className="avatar avatar-large">{profile.name.split(" ").map((part) => part[0]).slice(0, 2).join("")}</div><div><h3>Your profile</h3><span>Personal information</span></div></div>
-      <div className="form-grid"><label>Full name<input name="name" defaultValue={profile.name} required /></label><label>Email address<input name="email" type="email" defaultValue={profile.email} /></label><label>Phone number<input name="phone" type="tel" defaultValue={profile.phone} placeholder="+91" /></label><label>Location<input name="location" defaultValue={profile.location} placeholder="City, state" /></label><label>Education<input name="education" defaultValue={profile.education} placeholder="Course or qualification" /></label><label>Preferred language<select name="language" defaultValue={profile.language}><option>English</option><option>Hindi</option><option>Kannada</option><option>Tamil</option></select></label><label className="form-full">Interests<input name="interests" defaultValue={profile.interests} placeholder="Separate interests with commas" /></label></div><button className="button button-primary" type="submit">Save profile <Check size={16} /></button>
+      <div className="form-grid"><label>Full name<input name="name" defaultValue={profile.name} required /></label><label>Email address<input name="email" type="email" defaultValue={profile.email} readOnly={authenticated} /></label><label>Phone number<input name="phone" type="tel" defaultValue={profile.phone} placeholder="+91" /></label><label>Location<input name="location" defaultValue={profile.location} placeholder="City, state" /></label><label>Education<input name="education" defaultValue={profile.education} placeholder="Course or qualification" /></label><label>Preferred language<select name="language" defaultValue={profile.language}><option>English</option><option>Hindi</option><option>Kannada</option><option>Tamil</option></select></label><label className="form-full">Interests<input name="interests" defaultValue={profile.interests} placeholder="Separate interests with commas" /></label></div><button className="button button-primary" type="submit">Save profile on this device <Check size={16} /></button>
     </form>
     <aside className="settings-aside"><div className="content-card appearance-card"><div className="eyebrow">APPEARANCE</div><h3>Choose your theme</h3><p>Light mode is the default. Your choice is saved on this device.</p><div className="theme-options" role="group" aria-label="Color theme"><button className={`theme-option ${theme === "light" ? "theme-option-active" : ""}`} type="button" aria-pressed={theme === "light"} onClick={() => onThemeChange("light")}><Sun size={17} /><span>Light<small>Day</small></span></button><button className={`theme-option ${theme === "dark" ? "theme-option-active" : ""}`} type="button" aria-pressed={theme === "dark"} onClick={() => onThemeChange("dark")}><Moon size={17} /><span>Dark<small>Night</small></span></button></div></div>
-    <div className="content-card"><div className="eyebrow">DEMO ROLE VIEW</div><h3>Preview a workspace</h3><p>Role switching is only a UI preview. It does not create access control or protect data.</p><label>Workspace role<select value={role} onChange={(event) => setRole(event.target.value as Role)}><option value="member">Member</option><option value="provider">Provider</option><option value="admin">Admin</option></select></label>{role !== "member" && <button className="button button-outline role-link" onClick={() => onNavigate(role === "admin" ? "Admin dashboard" : "Provider dashboard")}>Open {role} dashboard <ArrowRight size={15} /></button>}</div>
-    <div className="privacy-banner privacy-small"><ShieldCheck size={17} /><div><strong>Your data stays on this device</strong><p>This demo does not connect to a backend or sync across devices.</p></div></div></aside></div>
+    {authenticated ? <div className="content-card"><div className="eyebrow">ACCOUNT ACCESS</div><h3>{authRoleLoading ? "Checking account role…" : `${role[0].toLocaleUpperCase()}${role.slice(1)} account`}</h3><p>Role access comes from your protected Supabase profile. It cannot be changed here.</p>{!authRoleLoading && role !== "member" && <button className="button button-outline role-link" onClick={() => onNavigate(role === "admin" ? "Admin dashboard" : "Provider dashboard")}>Open {role} dashboard <ArrowRight size={15} /></button>}</div> : authConfigured ? <div className="content-card"><div className="eyebrow">ACCOUNT ACCESS</div><h3>Sign in to your account</h3><p>Admin and provider workspaces require an authenticated account with the appropriate Supabase role.</p><button className="button button-outline role-link" onClick={() => onNavigate("Sign in")}>Go to sign in <ArrowRight size={15} /></button></div> : <div className="content-card"><div className="eyebrow">DEMO ROLE VIEW</div><h3>Preview a workspace</h3><p>Role switching is only a UI preview. It does not create access control or protect data.</p><label>Workspace role<select value={role} onChange={(event) => setRole(event.target.value as Role)}><option value="member">Member</option><option value="provider">Provider</option><option value="admin">Admin</option></select></label>{role !== "member" && <button className="button button-outline role-link" onClick={() => onNavigate(role === "admin" ? "Admin dashboard" : "Provider dashboard")}>Open {role} dashboard <ArrowRight size={15} /></button>}</div>}
+    <div className="privacy-banner privacy-small"><ShieldCheck size={17} /><div><strong>Demo data is browser-only</strong><p>Saved items, profile details, and documents are not synced or stored in a secure vault. Do not upload sensitive files.</p></div></div></aside></div>
   </>;
 }
 
@@ -814,16 +1040,82 @@ function ProviderPage({ services, onServiceCreate, values }: { services: (Servic
 
 function ServiceDialog({ dialog, onClose, onApply, onBook, onNotify, onApplyStart, onBookStart, saved, onToggleSaved }: { dialog: { service: Service; type: "details" | "apply" | "book" }; onClose: () => void; onApply: (event: FormEvent<HTMLFormElement>) => void; onBook: (event: FormEvent<HTMLFormElement>) => void; onNotify: (message: string) => void; onApplyStart: (service: Service) => void; onBookStart: (service: Service) => void; saved: string[]; onToggleSaved: (id: string) => void }) {
   const { service, type } = dialog;
+  const supportsApplicationDraft = service.domain === "Education" && ["Scholarship", "Internship", "Hackathons"].includes(service.category);
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title"><button className="icon-button modal-close" onClick={onClose} aria-label="Close dialog"><X size={18} /></button>
     <div className="modal-service-heading"><div className={`service-icon ${domainClass[service.domain]}`}><Icon name={service.icon} size={20} /></div><span className={`service-domain ${domainClass[service.domain]}`}>{service.domain}</span></div>
-    {type === "details" && <><h2 id="modal-title">{service.name}</h2><div className="modal-provider">{service.provider} · {service.category}</div><p className="modal-description">{service.description}</p><div className="detail-grid"><div><span>Eligibility / requirements</span><strong>{service.eligibility}</strong></div><div><span>Availability</span><strong>{service.availability}</strong></div><div><span>Price / amount</span><strong>{service.priceLabel}</strong></div><div><span>Location</span><strong>{service.location}</strong></div><div><span>Listing source</span><strong>{service.source}</strong></div><div><span>Last updated</span><strong>{service.updated}</strong></div></div><div className="modal-notice"><ShieldCheck size={17} /><span>This listing is sample information, not a verified offer. Confirm terms with the official provider.</span></div><div className="modal-actions">{service.domain === "Education" && <><button className="button button-primary" onClick={() => onApplyStart(service)}>Start application draft <ArrowRight size={15} /></button><button className="button button-outline" onClick={() => onNotify("No verified external portal is configured for this sample listing.")}>Official portal <ArrowUpRight size={15} /></button></>}{service.domain === "Healthcare" && <button className="button button-primary" onClick={() => onBookStart(service)}>Request an appointment <CalendarDays size={15} /></button>}<button className="button button-outline" onClick={() => onToggleSaved(service.id)}>{saved.includes(service.id) ? <BookmarkCheck size={16} /> : <Bookmark size={16} />}{saved.includes(service.id) ? "Saved" : "Save service"}</button></div></>}
+    {type === "details" && <><h2 id="modal-title">{service.name}</h2><div className="modal-provider">{service.provider} · {service.category}</div><p className="modal-description">{service.description}</p><div className="detail-grid"><div><span>Eligibility / requirements</span><strong>{service.eligibility}</strong></div><div><span>Availability</span><strong>{service.availability}</strong></div><div><span>Price / amount</span><strong>{service.priceLabel}</strong></div><div><span>Location</span><strong>{service.location}</strong></div><div><span>Listing source</span><strong>{service.source}</strong></div><div><span>Last updated</span><strong>{service.updated}</strong></div></div><div className="modal-notice"><ShieldCheck size={17} /><span>This listing is sample information, not a verified offer. Confirm terms with the official provider.</span></div><div className="modal-actions">{supportsApplicationDraft && <><button className="button button-primary" onClick={() => onApplyStart(service)}>Start application draft <ArrowRight size={15} /></button><button className="button button-outline" onClick={() => onNotify("No verified external application portal is configured for this sample listing.")}>Official portal <ArrowUpRight size={15} /></button></>}{service.domain === "Education" && !supportsApplicationDraft && <button className="button button-outline" onClick={() => onNotify("Official resource links are not configured for this sample listing yet.")}>Official resource link unavailable <ArrowUpRight size={15} /></button>}{service.domain === "Healthcare" && <button className="button button-primary" onClick={() => onBookStart(service)}>Request an appointment <CalendarDays size={15} /></button>}<button className="button button-outline" onClick={() => onToggleSaved(service.id)}>{saved.includes(service.id) ? <BookmarkCheck size={16} /> : <Bookmark size={16} />}{saved.includes(service.id) ? "Saved" : "Save service"}</button></div></>}
     {type === "apply" && <><div className="eyebrow">EDUCATION · APPLICATION DRAFT</div><h2 id="modal-title">Start an application</h2><p className="modal-description">Create a private OneHub draft for <strong>{service.name}</strong>. This will not submit an application to an institution or scholarship provider.</p><form className="modal-form" onSubmit={onApply}><label>Full name<input name="applicant" required placeholder="Your name" /></label><label>Email address<input name="email" type="email" required placeholder="you@example.com" /></label><label>Education level<select name="education" required><option value="">Select one</option><option>High school</option><option>Undergraduate</option><option>Postgraduate</option><option>Other</option></select></label><label className="consent-check"><input type="checkbox" required />I understand this saves a local draft only and I must verify and apply through the official provider.</label><button className="button button-primary" type="submit">Save application draft <ArrowRight size={15} /></button></form></>}
     {type === "book" && <><div className="eyebrow">HEALTHCARE · APPOINTMENT REQUEST</div><h2 id="modal-title">Request an appointment</h2><p className="modal-description">For {service.name}. Time slots are illustrative and your request is not a confirmed booking.</p><form className="modal-form" onSubmit={onBook}><label>Patient name<input name="patient" required placeholder="Your name" /></label><label>Phone number<input name="phone" type="tel" required placeholder="+91" /></label><label>Preferred date<input name="date" type="date" min={new Date().toISOString().slice(0, 10)} required /></label><label>Preferred time<select name="time" required><option value="">Choose a sample time</option><option>10:30 AM</option><option>12:00 PM</option><option>3:30 PM</option></select></label><label className="consent-check"><input type="checkbox" required />I understand the provider must confirm this request directly.</label><button className="button button-primary" type="submit">Save appointment request <ArrowRight size={15} /></button></form></>}
   </section></div>;
 }
 
-function AuthDialog({ profile, onClose, onSave }: { profile: Profile; onClose: () => void; onSave: (name: string, email: string) => void }) {
-  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal-card auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title"><button className="icon-button modal-close" onClick={onClose} aria-label="Close dialog"><X size={18} /></button><div className="brand-mark auth-mark"><span>o</span></div><div className="eyebrow">LOCAL DEMO PROFILE</div><h2 id="auth-title">Welcome to OneHub</h2><p className="modal-description">This creates or updates a profile on this device only. It is not a real account or secure authentication.</p><form className="modal-form" onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget); onSave(String(form.get("name")), String(form.get("email"))); }}><label>Your name<input name="name" defaultValue={profile.name} required /></label><label>Email address<input name="email" type="email" defaultValue={profile.email} required /></label><button className="button button-primary" type="submit">Continue with demo profile <ArrowRight size={15} /></button></form><div className="auth-local-note"><ShieldCheck size={15} />No password is requested or sent.</div></section></div>;
+function AuthPage({ client, user, role, ready, statusError, onAuthenticated }: { client: SupabaseClient | null; user: User | null; role: Role; ready: boolean; statusError: string; onAuthenticated: (user: User) => void }) {
+  const [mode, setMode] = useState<"sign-in" | "sign-up">("sign-in");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!client) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      if (mode === "sign-up") {
+        const { data, error: signUpError } = await client.auth.signUp({
+          email: email.trim(),
+          password,
+          options: { data: { full_name: name.trim() } },
+        });
+        if (signUpError) throw signUpError;
+        if (data.session) {
+          setNotice("Your member account is ready.");
+          onAuthenticated(data.session.user);
+        } else {
+          setNotice("If this address is eligible, Supabase will email the next step. Confirm the address, then sign in.");
+        }
+      } else {
+        const { data, error: signInError } = await client.auth.signInWithPassword({ email: email.trim(), password });
+        if (signInError) throw signInError;
+        onAuthenticated(data.user);
+      }
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Authentication failed. Try again.");
+    } finally {
+      setBusy(false);
+      setPassword("");
+    }
+  };
+
+  return <section className="auth-page">
+    <div className="auth-card content-card">
+      <div className="brand-mark auth-mark"><span>o</span></div>
+      <div className="eyebrow">ONEHUB ACCOUNT</div>
+      <h1>{user ? "You’re signed in" : mode === "sign-in" ? "Welcome back" : "Create your account"}</h1>
+      <p className="auth-intro">{user ? "Your OneHub identity is connected to Supabase Auth." : "Sign in securely or create a member account to continue."}</p>
+      {!client && <div className="auth-alert" role="status"><strong>Account service not configured</strong><span>Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY to enable real sign-in. No demo passwords are built into OneHub.</span></div>}
+      {statusError && <div className="auth-alert auth-error" role="alert">{statusError}</div>}
+      {!ready && <div className="auth-alert" role="status">Checking your sign-in session…</div>}
+      {user ? <><div className="auth-signed-in"><ShieldCheck size={18} /><span><strong>{user.email}</strong><small>{ready ? `${role} role` : "Checking role…"}</small></span></div><button className="button button-primary auth-open" type="button" onClick={() => onAuthenticated(user)}>Open OneHub <ArrowRight size={15} /></button></> : <>
+        <form className="auth-form" onSubmit={submit}>
+          {mode === "sign-up" && <label>Full name<input value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" required /></label>}
+          <label>Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required /></label>
+          <label>Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={mode === "sign-in" ? "current-password" : "new-password"} minLength={mode === "sign-up" ? 8 : undefined} required /></label>
+          {error && <div className="auth-alert auth-error" role="alert">{error}</div>}
+          {notice && <div className="auth-alert auth-notice" role="status">{notice}</div>}
+          <button className="button button-primary" type="submit" disabled={!client || busy || !ready}>{busy ? "Please wait…" : mode === "sign-in" ? "Sign in" : "Create member account"} <ArrowRight size={15} /></button>
+        </form>
+        <button className="auth-mode-toggle" type="button" onClick={() => { setMode((current) => current === "sign-in" ? "sign-up" : "sign-in"); setError(""); setNotice(""); }}>{mode === "sign-in" ? "New to OneHub? Create an account" : "Already have an account? Sign in"}</button>
+      </>}
+      <div className="auth-security"><ShieldCheck size={16} /><span>New accounts are members by default. Admin access is granted only through trusted Supabase administration.</span></div>
+      <div className="auth-local-warning">This is still a demo app: saved items, profile details, and uploaded documents are stored in this browser, not a private cloud vault.</div>
+    </div>
+    <div className="auth-side-copy"><span>Everything important.</span><strong>One connected experience.</strong><p>Discover education, finance, healthcare, and agriculture services in one place.</p></div>
+  </section>;
 }
 
 function StatusBadge({ status }: { status: string }) {
