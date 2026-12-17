@@ -50,6 +50,8 @@ The Edge Function checks the request method, origin, prompt length and payload s
 
 `vercel.json` configures the Vite build and SPA fallback. Import the repository into Vercel, set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in the deployment's environment settings, and deploy. Configure the Gemini Edge Function's `APP_ALLOWED_ORIGINS` to include the final HTTPS origin, then add a custom domain you own in the Vercel project and follow the DNS records Vercel gives you.
 
+GitHub Pages deployment is also configured. Push to `main` or `kakamora777-onehub-product-build` to build and publish the site at `https://kakamora777.github.io/onehub/`. To enable Gemini in that deployment, add the repository Actions variables `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`, then deploy the Supabase Edge Function with its server-side Gemini secret as described above. Without those settings, the published assistant uses local sample matching.
+
 I could not verify `inehub.dev`: it failed DNS/connection when checked. No public deployment or domain change has been performed from this repository; a hosting account and control of the intended domain are required.
 
 ## Supabase foundation
