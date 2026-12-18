@@ -15,6 +15,7 @@ export interface Service {
   source: string;
   updated: string;
   icon: string;
+  officialUrl?: string;
   featured?: boolean;
   educationAudience?: "degree" | "intermediate" | "school";
   educationBoard?: string;
@@ -35,7 +36,7 @@ export const domainInfo: Record<Domain, { description: string; color: string; ic
     icon: "wallet",
   },
   Healthcare: {
-    description: "Find care, compare providers and keep your health information organized.",
+    description: "Explore local care, telemedicine access and ways to organize health information.",
     color: "rose",
     icon: "heart",
   },
@@ -368,6 +369,23 @@ export const services: Service[] = [
     source: "Sample listing · not a medical recommendation",
     updated: "16 Dec 2026",
     icon: "activity",
+  },
+  {
+    id: "s-esanjeevani",
+    name: "eSanjeevani · National Telemedicine Service",
+    domain: "Healthcare",
+    category: "Telemedicine",
+    provider: "Ministry of Health and Family Welfare, Government of India",
+    description: "Explore official online telemedicine and remote consultation options. Inspired by Set 12's scenario about digital dispensaries in rural Madhya Pradesh and affordable medical services; for device or internet help, ask a local community health worker or public facility whether assisted teleconsultation is available.",
+    eligibility: "Check current options and requirements on the official portal",
+    availability: "Check the official portal; access varies by location",
+    price: 0,
+    priceLabel: "Check the official portal",
+    location: "India · Online or assisted where available",
+    source: "Official Government of India portal",
+    updated: "18 Dec 2026",
+    icon: "heart",
+    officialUrl: "https://esanjeevani.mohfw.gov.in/",
   },
   {
     id: "s-doctor",

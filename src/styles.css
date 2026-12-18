@@ -300,6 +300,20 @@ kbd { flex: none; padding: 3px 5px; border: 1px solid #e5e7ee; border-radius: 4p
 .emi-result div span { color: #b5c0e0; font-size: 7.5px; }
 .emi-result div b { color: #fff; font-size: 10px; }
 .health-note { margin-top: 17px; align-items: flex-start; border-color: #f2e8e4; color: #b77c67; background: #fff8f4; font-size: 8.5px; line-height: 1.55; }
+.telehealth-section { scroll-margin-top: 82px; }
+.telehealth-intro { max-width: 700px; margin: -4px 0 13px; color: #778196; font-size: 9px; line-height: 1.6; }
+.telehealth-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.telehealth-path { display: flex; flex-direction: column; align-items: flex-start; min-height: 224px; padding: 16px; }
+.telehealth-path-icon { display: grid; place-items: center; width: 35px; height: 35px; margin-bottom: 12px; border-radius: 9px; color: #bd5b72; background: #fff0f2; }
+.telehealth-path .eyebrow { color: #9299a8; font-size: 7.5px; }
+.telehealth-path h3 { margin: 6px 0; color: #30384d; font-size: 12px; }
+.telehealth-path p { flex: 1; margin: 4px 0 13px; color: #788196; font-size: 8.5px; line-height: 1.65; }
+.telehealth-path .button { min-height: 34px; font-size: 8.5px; }
+.telehealth-assisted { background: linear-gradient(145deg, #fff, #f8f9fd); }
+.telehealth-access-note { display: flex; align-items: center; gap: 6px; color: #688678; font-size: 8px; line-height: 1.5; }
+.telehealth-access-note svg { flex: none; }
+.telehealth-checklist { display: grid; gap: 5px; margin-top: 11px; padding: 12px 14px; border: 1px solid #e8ebf3; border-radius: 9px; color: #778196; background: #f8f9fc; font-size: 8.5px; line-height: 1.6; }
+.telehealth-checklist strong { color: #4a556d; font-size: 9px; }
 .search-layout { display: grid; grid-template-columns: 205px minmax(0, 1fr); align-items: start; gap: 15px; }
 .search-ai-answer { margin-top: 12px; padding: 18px; border-color: #e4e8f4; }
 .search-ai-answer h2 { margin: 7px 0; color: #313b54; font-size: 16px; }
@@ -656,6 +670,8 @@ kbd { flex: none; padding: 3px 5px; border: 1px solid #e5e7ee; border-radius: 4p
   .education-path-card { min-height: 132px; padding: 9px; }
   .education-category-row { gap: 5px; }
   .education-category-row button { padding: 6px 7px; font-size: 7px; }
+  .telehealth-grid { grid-template-columns: 1fr; }
+  .telehealth-path { min-height: 0; }
 }
 
 .theme-toggle { color: #64708a; }
@@ -888,6 +904,11 @@ kbd { flex: none; padding: 3px 5px; border: 1px solid #e5e7ee; border-radius: 4p
   background: #1b1722;
 }
 .app-shell[data-theme="dark"] .search-ai-answer { border-color: #393145; background: #17141d; }
+.app-shell[data-theme="dark"] .telehealth-checklist { border-color: #393145; color: var(--muted); background: #1b1624; }
+.app-shell[data-theme="dark"] .telehealth-checklist strong,
+.app-shell[data-theme="dark"] .telehealth-path h3 { color: var(--ink); }
+.app-shell[data-theme="dark"] .telehealth-path-icon { color: #ff9eae; background: #38212c; }
+.app-shell[data-theme="dark"] .telehealth-assisted { background: linear-gradient(145deg, #17131e, #1d1925); }
 .app-shell[data-theme="dark"] .search-ai-answer h2 { color: var(--ink); }
 .app-shell[data-theme="dark"] .search-ai-answer > p,
 .app-shell[data-theme="dark"] .search-ai-source { color: var(--muted); }

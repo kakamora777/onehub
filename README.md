@@ -19,7 +19,7 @@ Create a production build with `npm run build`; preview it with `npm run preview
 - Light mode by default, with a persistent black-and-purple dark theme available in the header and Settings.
 - Demo profile editing, service shortlisting, draft education applications, appointment requests, cancellation requests, notifications and sample transaction states.
 - Education pathways for degree, intermediate/PUC and school learners, with filters for resource type, board, class, exam year and regulation. Sample listings cover internships, hackathons, certificates, scholarships, PYQ indexes, revision guides and syllabus references; official papers and links still need verification.
-- A saved monthly budget planner, working EMI calculator, healthcare provider discovery and crop/market-filtered sample agriculture prices.
+- A saved monthly budget planner, working EMI calculator, healthcare provider discovery and a rural telehealth access guide linking to the official eSanjeevani portal, with assisted-access guidance. Telemedicine access and availability must be confirmed on the official service.
 - Sample agriculture scheme guidance, clearly labeled as unverified navigation information rather than an application or official offer.
 - A guided discovery assistant that checks a Firebase-authenticated Firestore answer library before optionally calling a Cloudflare Worker for Gemini. Newly generated answers and their questions are stored in that shared library; avoid entering personal details.
 - Local provider submissions and admin moderation/listing management, including the pending-review visibility rule.

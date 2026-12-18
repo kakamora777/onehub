@@ -54,13 +54,13 @@ const navGroups = [
 const domainFeatures: Record<Domain, string[]> = {
   Education: ["Internships", "Hackathons", "Online certificates", "Scholarships", "PYQ papers", "Important questions", "Syllabus & regulations"],
   Finance: ["Budget planner", "Loan guides", "Insurance", "EMI calculator"],
-  Healthcare: ["Doctors", "Clinics", "Labs", "Health resources"],
+  Healthcare: ["Doctors", "Clinics", "Labs", "Health resources", "Telemedicine"],
   Agriculture: ["Market prices", "Weather", "Crop resources", "Marketplace", "Government schemes"],
 };
 const featureCategories: Record<Domain, string[]> = {
   Education: ["Internship", "Hackathons", "Online certificates", "Scholarship", "Previous-year papers (PYQ)", "Important questions", "Syllabus & regulations"],
   Finance: ["Money tools", "Loans", "Financial literacy", "Money tools"],
-  Healthcare: ["Doctor", "Clinic", "Lab", "All categories"],
+  Healthcare: ["Doctor", "Clinic", "Lab", "All categories", "Telemedicine"],
   Agriculture: ["All categories", "Weather", "Crop resources", "Marketplace", "Government schemes"],
 };
 const currency = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
@@ -81,6 +81,12 @@ const searchAliases: Record<string, string[]> = {
   checkups: ["checkup", "checkups"],
   doctor: ["doctor", "doctors", "physician", "medicine"],
   doctors: ["doctor", "doctors", "physician", "medicine"],
+  telehealth: ["telehealth", "telemedicine", "teleconsultation", "esanjeevani"],
+  telemedicine: ["telemedicine", "telehealth", "teleconsultation", "esanjeevani"],
+  teleconsultation: ["teleconsultation", "telemedicine", "telehealth", "esanjeevani"],
+  esanjeevani: ["esanjeevani", "telemedicine", "telehealth", "teleconsultation"],
+  dispensary: ["dispensary", "dispensaries"],
+  dispensaries: ["dispensary", "dispensaries"],
   scheme: ["scheme", "schemes", "government", "program", "support"],
   schemes: ["scheme", "schemes", "government", "program", "support"],
   pyq: ["pyq", "previous-year", "previous", "question", "papers"],
@@ -333,7 +339,12 @@ function App() {
     }
   };
 
-  const visibleServices = allServices.filter((service) => service.approvalStatus !== "Pending review");
+  const serviceCatalog = useMemo(() => {
+    const knownIds = new Set(allServices.map((service) => service.id));
+    const officialResources = initialServices.filter((service) => service.officialUrl && !knownIds.has(service.id));
+    return [...allServices, ...officialResources];
+  }, [allServices]);
+  const visibleServices = serviceCatalog.filter((service) => service.approvalStatus !== "Pending review");
   const searchResults = useMemo(() => {
     const text = submittedQuery.toLocaleLowerCase().trim();
     const tokens = searchTokens(text);
@@ -776,10 +787,12 @@ function Overview({ profile, services, savedCount, applications, bookings, onNav
     <section className="domain-grid">
       {domainNames.map((domain) => {
         const info = domainInfo[domain]; const IconComponent = pageIcons[domain];
-        const listingCount = services.filter((service) => service.domain === domain).length;
+        const domainServices = services.filter((service) => service.domain === domain);
+        const sampleCount = domainServices.filter((service) => !service.officialUrl).length;
+        const officialCount = domainServices.length - sampleCount;
         return <button className={`domain-card ${domainClass[domain]}`} key={domain} onClick={() => onNavigate(domain)}>
           <div className="domain-card-top"><div className="domain-icon"><IconComponent size={21} /></div><ArrowUpRight size={17} className="domain-arrow" /></div>
-          <h3>{domain}</h3><p>{info.description}</p><div className="domain-card-bottom"><span>{listingCount} sample {listingCount === 1 ? "listing" : "listings"}</span><span className="domain-pill">Explore <ArrowRight size={13} /></span></div>
+          <h3>{domain}</h3><p>{info.description}</p><div className="domain-card-bottom"><span>{sampleCount} sample {sampleCount === 1 ? "listing" : "listings"}{officialCount > 0 ? ` · ${officialCount} official resource` : ""}</span><span className="domain-pill">Explore <ArrowRight size={13} /></span></div>
         </button>;
       })}
     </section>
@@ -811,7 +824,17 @@ function Overview({ profile, services, savedCount, applications, bookings, onNav
 function ExploreDomains({ services, onNavigate }: { services: Service[]; onNavigate: (page: AppPage) => void }) {
   return <><PageHeading eyebrow="DISCOVER ONEHUB" title="Explore domains" description="Four connected areas, designed around the things that matter in everyday life." />
     <div className="explore-intro"><div className="intro-symbol"><Search size={22} /></div><div><strong>Not sure where to start?</strong><p>Use the search bar above to find scholarships, checkups, loan guides, crop resources and more.</p></div></div>
-    <div className="explore-domain-grid">{domainNames.map((domain) => { const IconComponent = pageIcons[domain]; const count = services.filter((service) => service.domain === domain).length; return <button key={domain} className={`explore-domain-card ${domainClass[domain]}`} onClick={() => onNavigate(domain)}><div className="explore-domain-top"><div className="domain-icon"><IconComponent size={22} /></div><ArrowUpRight size={18} /></div><h2>{domain}</h2><p>{domainInfo[domain].description}</p><div className="explore-meta">{count} sample {count === 1 ? "listing" : "listings"}<span>Explore domain <ArrowRight size={14} /></span></div></button>; })}</div>
+    <div className="explore-domain-grid">{domainNames.map((domain) => {
+      const IconComponent = pageIcons[domain];
+      const domainServices = services.filter((service) => service.domain === domain);
+      const sampleCount = domainServices.filter((service) => !service.officialUrl).length;
+      const officialCount = domainServices.length - sampleCount;
+      return <button key={domain} className={`explore-domain-card ${domainClass[domain]}`} onClick={() => onNavigate(domain)}>
+        <div className="explore-domain-top"><div className="domain-icon"><IconComponent size={22} /></div><ArrowUpRight size={18} /></div>
+        <h2>{domain}</h2><p>{domainInfo[domain].description}</p>
+        <div className="explore-meta">{sampleCount} sample {sampleCount === 1 ? "listing" : "listings"}{officialCount > 0 ? ` · ${officialCount} official resource` : ""}<span>Explore domain <ArrowRight size={14} /></span></div>
+      </button>;
+    })}</div>
     <div className="trust-strip"><ShieldCheck size={20} /><div><strong>Know what you’re looking at</strong><span>Sample listings are clearly marked. Always verify provider details and official requirements before acting.</span></div></div>
   </>;
 }
@@ -859,7 +882,7 @@ function DomainPage({ domain, items, onService, onFeatureSearch, emi, budget, se
     { key: "school" as const, title: "School students", description: "Board-wise papers, revision guides and curriculum references." },
   ];
   return <>
-    <div className={`domain-hero ${domainClasses}`}><div className="domain-hero-icon"><IconComponent size={24} /></div><div><div className="eyebrow">{domain.toUpperCase()} HUB</div><h1>{domain}, made easier.</h1><p>{info.description}</p></div><div className="domain-hero-side"><span>{items.length} sample {items.length === 1 ? "listing" : "listings"}</span><span>OneHub sample directory</span></div></div>
+    <div className={`domain-hero ${domainClasses}`}><div className="domain-hero-icon"><IconComponent size={24} /></div><div><div className="eyebrow">{domain.toUpperCase()} HUB</div><h1>{domain}, made easier.</h1><p>{info.description}</p></div><div className="domain-hero-side"><span>{items.filter((item) => !item.officialUrl).length} sample listings{items.some((item) => item.officialUrl) ? ` · ${items.filter((item) => item.officialUrl).length} official resource` : ""}</span><span>OneHub service directory</span></div></div>
     {domain === "Education" ? <section className="education-explorer section-block">
       <div className="section-heading"><div><div className="eyebrow">CHOOSE YOUR PATH</div><h2>Find resources for your stage</h2></div><span className="sample-chip">Sample catalog</span></div>
       <div className="education-path-grid">
@@ -882,9 +905,35 @@ function DomainPage({ domain, items, onService, onFeatureSearch, emi, budget, se
       if (domain === "Finance" && index === 0) document.getElementById("budget-tool")?.scrollIntoView({ behavior: "smooth" });
       else if (domain === "Finance" && index === 3) document.getElementById("emi-tool")?.scrollIntoView({ behavior: "smooth" });
       else if (domain === "Agriculture" && index === 0) { setMarketFilter(""); document.getElementById("market-snapshot")?.scrollIntoView({ behavior: "smooth" }); }
+      else if (domain === "Healthcare" && label === "Telemedicine") document.getElementById("telehealth-access")?.scrollIntoView({ behavior: "smooth" });
       else onFeatureSearch(domain, featureCategories[domain][index]);
     }}><span className={`feature-dot dot-${index}`} />{label}<ArrowRight size={14} /></button>)}</div>}
     {domain === "Agriculture" && <section className="section-block market-section" id="market-snapshot"><div className="section-heading"><div><div className="eyebrow">MARKET SNAPSHOT</div><h2>Mandi prices</h2></div><span className="sample-chip">Sample data · not live</span></div><label className="market-filter"><Search size={16} /><input value={marketFilter} onChange={(event) => setMarketFilter(event.target.value)} placeholder="Filter by crop or market" aria-label="Filter mandi prices by crop or market" /></label><div className="table-scroll"><table className="data-table"><thead><tr><th>Crop</th><th>Market</th><th>Min price / qtl</th><th>Max price / qtl</th><th>Modal price / qtl</th><th>Updated</th></tr></thead><tbody>{marketPrices.filter((row) => !marketFilter || row.crop.toLowerCase().includes(marketFilter.toLowerCase()) || row.market.toLowerCase().includes(marketFilter.toLowerCase())).map((row) => <tr key={row.crop}><td><strong>{row.crop}</strong></td><td>{row.market}</td><td>{currency.format(row.minimum)}</td><td>{currency.format(row.maximum)}</td><td><strong>{currency.format(row.modal)}</strong></td><td>{row.updated}</td></tr>)}</tbody></table></div>{marketPrices.every((row) => !row.crop.toLowerCase().includes(marketFilter.toLowerCase()) && !row.market.toLowerCase().includes(marketFilter.toLowerCase())) && <EmptyState title="No market rows match" body="Try another crop or market name." />}<p className="table-note">Illustrative values only. Check your local mandi or official market source before making decisions.</p></section>}
+    {domain === "Healthcare" && <section className="section-block telehealth-section" id="telehealth-access">
+      <div className="section-heading"><div><div className="eyebrow">HEALTHTECH SET 12</div><h2>Telehealth access for rural communities</h2></div><span className="sample-chip">Access guide</span></div>
+      <p className="telehealth-intro">Explore an official online-care route, with an assisted option for people who have limited connectivity or need help using a smartphone.</p>
+      <div className="telehealth-grid">
+        <article className="content-card telehealth-path">
+          <div className="telehealth-path-icon"><HeartPulse size={19} /></div>
+          <div className="eyebrow">USE A PHONE OR COMPUTER</div>
+          <h3>Check online consultation options</h3>
+          <p>Visit eSanjeevani, the Government of India telemedicine portal, to review the options currently available to you. Follow the portal’s own instructions and confirm availability for your location.</p>
+          <a className="button button-primary" href="https://esanjeevani.mohfw.gov.in/" target="_blank" rel="noreferrer">Open official eSanjeevani <ArrowUpRight size={15} /></a>
+        </article>
+        <article className="content-card telehealth-path telehealth-assisted">
+          <div className="telehealth-path-icon"><Stethoscope size={19} /></div>
+          <div className="eyebrow">NEED CONNECTIVITY OR DEVICE HELP?</div>
+          <h3>Ask about assisted teleconsultation</h3>
+          <p>Contact a local ASHA/community health worker or public health facility and ask whether they can help you connect to a teleconsultation. Assistance and availability vary by area; call or visit to confirm.</p>
+          <span className="telehealth-access-note"><ShieldCheck size={15} /> No patient details are collected by this guide.</span>
+        </article>
+      </div>
+      <div className="telehealth-checklist">
+        <strong>Before a consultation</strong>
+        <span>Use a private place if possible. Keep questions and any relevant reports or medicine packaging ready to show the clinician; only share what you’re comfortable sharing through the official service.</span>
+      </div>
+      <div className="health-note"><ShieldCheck size={18} /><span>This guide does not diagnose or treat conditions, arrange consultations, or confirm provider availability or fees. For an emergency or rapidly worsening symptoms, seek urgent local medical care instead of waiting for an online consultation.</span></div>
+    </section>}
     {domain === "Finance" && <BudgetPlanner budget={budget} setBudget={setBudget} />}
     {domain === "Finance" && <section className="section-block" id="emi-tool"><div className="section-heading"><div><div className="eyebrow">PLAN WITH CLARITY</div><h2>EMI calculator</h2></div><span className="sample-chip">Illustrative estimate</span></div><div className="calculator-card"><div className="calculator-fields"><label>Loan amount <div className="input-prefix"><span>₹</span><input type="number" min="1" value={emi.emiPrincipal} onChange={(event) => emi.setEmiPrincipal(event.target.value)} /></div></label><label>Annual interest rate <div className="input-suffix"><input type="number" min="0" max="60" step="0.1" value={emi.emiRate} onChange={(event) => emi.setEmiRate(event.target.value)} /><span>%</span></div></label><label>Loan term <div className="input-suffix"><input type="number" min="1" max="40" value={emi.emiYears} onChange={(event) => emi.setEmiYears(event.target.value)} /><span>years</span></div></label></div><div className="emi-result"><span>Estimated monthly EMI</span><strong>{currency.format(emi.emi || 0)}</strong><div><span>Total interest</span><b>{currency.format(Math.max(0, emi.totalPayment - Number(emi.emiPrincipal)))}</b></div><div><span>Total repayment</span><b>{currency.format(emi.totalPayment || 0)}</b></div></div><p className="table-note">For learning only; actual lender terms, fees and repayment amounts may differ.</p></div></section>}
     <section className="section-block"><div className="section-heading"><div><div className="eyebrow">DISCOVER</div><h2>{domain === "Education" ? "Resources and opportunities" : domain === "Finance" ? "Tools and guides" : domain === "Healthcare" ? "Care near you" : "Resources and listings"}</h2></div><span className="last-updated">{domain === "Education" ? educationItems.length : items.length} listings</span></div><div className="service-grid">{(domain === "Education" ? educationItems : items).map((service) => <ServiceCard key={service.id} service={service} onOpen={onService} saved={saved.includes(service.id)} onToggleSaved={onToggleSaved} />)}</div>{(domain === "Education" ? educationItems : items).length === 0 && <EmptyState title="No resources match those filters" body="Try another board, class, exam year or resource type." />}</section>
@@ -1064,7 +1113,27 @@ function ServiceDialog({ dialog, onClose, onApply, onBook, onNotify, onApplyStar
   const supportsApplicationDraft = service.domain === "Education" && ["Scholarship", "Internship", "Hackathons"].includes(service.category);
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title"><button className="icon-button modal-close" onClick={onClose} aria-label="Close dialog"><X size={18} /></button>
     <div className="modal-service-heading"><div className={`service-icon ${domainClass[service.domain]}`}><Icon name={service.icon} size={20} /></div><span className={`service-domain ${domainClass[service.domain]}`}>{service.domain}</span></div>
-    {type === "details" && <><h2 id="modal-title">{service.name}</h2><div className="modal-provider">{service.provider} · {service.category}</div><p className="modal-description">{service.description}</p><div className="detail-grid"><div><span>Eligibility / requirements</span><strong>{service.eligibility}</strong></div><div><span>Availability</span><strong>{service.availability}</strong></div><div><span>Price / amount</span><strong>{service.priceLabel}</strong></div><div><span>Location</span><strong>{service.location}</strong></div><div><span>Listing source</span><strong>{service.source}</strong></div><div><span>Last updated</span><strong>{service.updated}</strong></div></div><div className="modal-notice"><ShieldCheck size={17} /><span>This listing is sample information, not a verified offer. Confirm terms with the official provider.</span></div><div className="modal-actions">{supportsApplicationDraft && <><button className="button button-primary" onClick={() => onApplyStart(service)}>Start application draft <ArrowRight size={15} /></button><button className="button button-outline" onClick={() => onNotify("No verified external application portal is configured for this sample listing.")}>Official portal <ArrowUpRight size={15} /></button></>}{service.domain === "Education" && !supportsApplicationDraft && <button className="button button-outline" onClick={() => onNotify("Official resource links are not configured for this sample listing yet.")}>Official resource link unavailable <ArrowUpRight size={15} /></button>}{service.domain === "Healthcare" && <button className="button button-primary" onClick={() => onBookStart(service)}>Request an appointment <CalendarDays size={15} /></button>}<button className="button button-outline" onClick={() => onToggleSaved(service.id)}>{saved.includes(service.id) ? <BookmarkCheck size={16} /> : <Bookmark size={16} />}{saved.includes(service.id) ? "Saved" : "Save service"}</button></div></>}
+    {type === "details" && <>
+      <h2 id="modal-title">{service.name}</h2>
+      <div className="modal-provider">{service.provider} · {service.category}</div>
+      <p className="modal-description">{service.description}</p>
+      <div className="detail-grid">
+        <div><span>Eligibility / requirements</span><strong>{service.eligibility}</strong></div>
+        <div><span>Availability</span><strong>{service.availability}</strong></div>
+        <div><span>Price / amount</span><strong>{service.priceLabel}</strong></div>
+        <div><span>Location</span><strong>{service.location}</strong></div>
+        <div><span>Listing source</span><strong>{service.source}</strong></div>
+        <div><span>Last updated</span><strong>{service.updated}</strong></div>
+      </div>
+      <div className="modal-notice"><ShieldCheck size={17} /><span>{service.officialUrl ? "Official portal link provided. Confirm current access, service availability and terms on the provider’s site." : "This listing is sample information, not a verified offer. Confirm terms with the official provider."}</span></div>
+      <div className="modal-actions">
+        {supportsApplicationDraft && <button className="button button-primary" onClick={() => onApplyStart(service)}>Start application draft <ArrowRight size={15} /></button>}
+        {service.officialUrl && <a className="button button-primary" href={service.officialUrl} target="_blank" rel="noreferrer">Open official service <ArrowUpRight size={15} /></a>}
+        {service.domain === "Education" && !supportsApplicationDraft && <button className="button button-outline" onClick={() => onNotify("Official resource links are not configured for this sample listing yet.")}>Official resource link unavailable <ArrowUpRight size={15} /></button>}
+        {service.domain === "Healthcare" && !service.officialUrl && <button className="button button-primary" onClick={() => onBookStart(service)}>Request an appointment <CalendarDays size={15} /></button>}
+        <button className="button button-outline" onClick={() => onToggleSaved(service.id)}>{saved.includes(service.id) ? <BookmarkCheck size={16} /> : <Bookmark size={16} />}{saved.includes(service.id) ? "Saved" : "Save service"}</button>
+      </div>
+    </>}
     {type === "apply" && <><div className="eyebrow">EDUCATION · APPLICATION DRAFT</div><h2 id="modal-title">Start an application</h2><p className="modal-description">Create a private OneHub draft for <strong>{service.name}</strong>. This will not submit an application to an institution or scholarship provider.</p><form className="modal-form" onSubmit={onApply}><label>Full name<input name="applicant" required placeholder="Your name" /></label><label>Email address<input name="email" type="email" required placeholder="you@example.com" /></label><label>Education level<select name="education" required><option value="">Select one</option><option>High school</option><option>Undergraduate</option><option>Postgraduate</option><option>Other</option></select></label><label className="consent-check"><input type="checkbox" required />I understand this saves a local draft only and I must verify and apply through the official provider.</label><button className="button button-primary" type="submit">Save application draft <ArrowRight size={15} /></button></form></>}
     {type === "book" && <><div className="eyebrow">HEALTHCARE · APPOINTMENT REQUEST</div><h2 id="modal-title">Request an appointment</h2><p className="modal-description">For {service.name}. Time slots are illustrative and your request is not a confirmed booking.</p><form className="modal-form" onSubmit={onBook}><label>Patient name<input name="patient" required placeholder="Your name" /></label><label>Phone number<input name="phone" type="tel" required placeholder="+91" /></label><label>Preferred date<input name="date" type="date" min={new Date().toISOString().slice(0, 10)} required /></label><label>Preferred time<select name="time" required><option value="">Choose a sample time</option><option>10:30 AM</option><option>12:00 PM</option><option>3:30 PM</option></select></label><label className="consent-check"><input type="checkbox" required />I understand the provider must confirm this request directly.</label><button className="button button-primary" type="submit">Save appointment request <ArrowRight size={15} /></button></form></>}
   </section></div>;
