@@ -11,7 +11,7 @@ import {
   signInWithEmailAndPassword, signInWithRedirect, signOut as firebaseSignOut, updateProfile,
   type Auth, type User,
 } from "firebase/auth";
-import { collection, getDocs, limit, query, where } from "firebase/firestore";
+import { collection, getDocs, limit, query as firestoreQuery, where } from "firebase/firestore";
 import { domainInfo, domainNames, marketPrices, services as initialServices, type Domain, type Service } from "./data";
 import { firebaseAuth, firebaseDb, isFirebaseConfigured } from "./firebase";
 
@@ -577,7 +577,7 @@ function App() {
         try {
           const filters = [where("keywords", "array-contains-any", keywords)];
           if (selectedDomain !== "All") filters.push(where("domain", "==", selectedDomain));
-          const snapshot = await getDocs(query(collection(firebaseDb, "solutions"), ...filters, limit(10)));
+          const snapshot = await getDocs(firestoreQuery(collection(firebaseDb, "solutions"), ...filters, limit(10)));
           if (requestId !== assistantRequestId.current) return;
           const match = snapshot.docs
             .map((document) => document.data())
