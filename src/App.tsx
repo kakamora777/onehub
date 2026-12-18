@@ -339,7 +339,7 @@ function App() {
     }
   };
 
-  const serviceCatalog = useMemo(() => {
+  const serviceCatalog = useMemo<(Service & { approvalStatus?: string })[]>(() => {
     const knownIds = new Set(allServices.map((service) => service.id));
     const officialResources = initialServices.filter((service) => service.officialUrl && !knownIds.has(service.id));
     return [...allServices, ...officialResources];
