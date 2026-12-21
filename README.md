@@ -102,3 +102,4 @@ worker/         Cloudflare Worker that verifies Firebase users and calls Gemini
 firestore.rules Firestore rules for the shared answer library
 supabase/       Legacy SQL migrations and Edge Function; not used by the app
 ```
+Cloudflare Worker deployment setup.
