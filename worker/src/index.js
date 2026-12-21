@@ -280,7 +280,6 @@ export default {
     if (!answer) {
       return jsonResponse({ error: "Gemini returned no answer" }, 502, origin);
     }
-    const saved = await saveAnswer(env, user.sub, payload, answer);
-    return jsonResponse({ answer, saved }, 200, origin);
+    return jsonResponse({ answer, saved: false }, 200, origin);
   },
 };
