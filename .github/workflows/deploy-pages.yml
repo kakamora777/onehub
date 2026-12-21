@@ -3,10 +3,8 @@ name: Deploy OneHub to GitHub Pages
 on:
   push:
     branches:
-      - main
-      - kakamora777-onehub-product-build
+      - onehub-v2
   workflow_dispatch:
-
 permissions:
   contents: read
   pages: write
