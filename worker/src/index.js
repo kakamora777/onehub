@@ -264,9 +264,16 @@ export default {
       return jsonResponse({ error: "Gemini could not be reached" }, 502, origin);
     }
 
-    if (!geminiResponse.ok) {
-      return jsonResponse({ error: "Gemini request failed" }, 502, origin);
-    }
+   if (!geminiResponse.ok) {
+  const status = geminiResponse.status;
+
+  console.error("Gemini API HTTP status:", status);
+
+  return jsonResponse({
+    error: `Gemini request failed (HTTP ${status})`,
+    geminiStatus: status
+  }, 502, origin);
+}
     let result;
     try {
       result = await geminiResponse.json();
