@@ -5,7 +5,14 @@ compatibility_date = "2026-03-01"
 [vars]
 ALLOWED_ORIGINS = "http://localhost:5173,https://kakamora777.github.io"
 FIREBASE_PROJECT_ID = "onehub-189bc"
+# AI provider mode: "gemini" (default) or "mock" (clearly labelled development/testing provider).
+AI_PROVIDER = "gemini"
+# Keep GEMINI_MODEL configurable via Cloudflare Variables or wrangler.toml.
+# IMPORTANT: Do NOT assume a model is available to your API project without verifying.
+# gemini-2.5-flash is deprecated / restricted for new API keys as of late 2026 and can return HTTP 404.
+# Run `GEMINI_API_KEY=... node scripts/check-gemini-models.mjs --probe` locally to verify an eligible model.
 GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_API_VERSION = "v1beta"
 
 [[ratelimits]]
 name = "RATE_LIMITER"

@@ -939,3 +939,352 @@ kbd { flex: none; padding: 3px 5px; border: 1px solid #e5e7ee; border-radius: 4p
   .theme-options { gap: 6px; }
   .theme-option { padding: 9px 7px; }
 }
+
+/* =========================================================
+ * Phase 1 Additions: OneSafe Public Access, Auth Actions,
+ * AION Diagnostics, Settings Privacy Controls
+ * ========================================================= */
+
+.help-card-button {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+.help-card-button:hover {
+  border-color: #cbd5ff;
+  background: #f2f5ff;
+}
+
+.nav-emergency {
+  color: #b4233d;
+}
+.nav-emergency:hover {
+  background: #fff1f3;
+  color: #9f1239;
+}
+.nav-emergency.nav-active {
+  background: #ffe4e8;
+  color: #9f1239;
+}
+
+.auth-mode-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.auth-emergency-cta {
+  width: 100%;
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid #f4c7cf;
+  background: #fff2f4;
+  color: #a61b37;
+  font-size: 11px;
+  font-weight: 650;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+.auth-emergency-cta:hover {
+  background: #ffe4e9;
+  border-color: #ea99a7;
+}
+
+.onesafe-public-shell {
+  width: min(1160px, 100%);
+  margin: 0 auto;
+  padding: 24px 24px 56px;
+}
+
+.onesafe-public-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.emergency-hero-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+  padding: 26px 28px;
+  margin-bottom: 16px;
+  border-radius: 14px;
+  color: #fff;
+  background: linear-gradient(120deg, #7f1d2e 0%, #b4233d 60%, #9f1239 100%);
+  box-shadow: 0 10px 24px rgba(159, 18, 57, 0.22);
+}
+
+.emergency-hero-copy {
+  max-width: 640px;
+}
+
+.emergency-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+}
+
+.emergency-hero-copy h2 {
+  margin: 12px 0 8px;
+  font-size: clamp(22px, 3vw, 30px);
+  color: #fff;
+}
+
+.emergency-hero-copy p {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.emergency-call-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 24px;
+  border-radius: 11px;
+  background: #fff;
+  color: #9f1239;
+  font-size: 16px;
+  font-weight: 750;
+  text-decoration: none;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
+}
+.emergency-call-button:hover {
+  background: #fff5f6;
+}
+
+.emergency-disclaimer {
+  margin-bottom: 16px;
+}
+
+.emergency-location-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  padding: 20px 22px;
+  margin-bottom: 22px;
+}
+.emergency-location-card h3 {
+  margin: 6px 0 6px;
+  font-size: 16px;
+}
+.emergency-location-card p {
+  margin: 0;
+  max-width: 560px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.emergency-location-actions {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.emergency-coords {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  font-size: 12px;
+}
+.emergency-coords span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.emergency-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.emergency-contact-card {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.emergency-contact-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.emergency-coverage {
+  font-size: 10px;
+  color: var(--muted);
+}
+.emergency-contact-card h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.emergency-contact-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  flex: 1;
+}
+.emergency-contact-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.assistant-lang-select select {
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.assistant-diagnostic-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  display: grid;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.assistant-diagnostic-box strong {
+  color: var(--ink);
+}
+
+.diag-card {
+  padding: 20px;
+  margin-bottom: 18px;
+  display: grid;
+  gap: 14px;
+}
+
+.settings-data-actions {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 12px;
+}
+.settings-action-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.settings-danger-zone {
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid #f0cfd6;
+  background: #fff8f9;
+  display: grid;
+  gap: 8px;
+}
+.settings-danger-zone strong {
+  font-size: 12px;
+  color: #9f1239;
+}
+.settings-danger-zone p {
+  margin: 0;
+  font-size: 11px;
+  color: #7c3544;
+  line-height: 1.5;
+}
+.settings-delete-button {
+  color: #9f1239;
+  border-color: #eab7c2;
+}
+.settings-delete-confirm {
+  background: #b4233d;
+  border-color: #b4233d;
+}
+
+/* Dark theme (black + purple) overrides for Phase 1 additions */
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .auth-emergency-cta {
+  border-color: #5c2b3a;
+  background: #27151c;
+  color: #f6a6b8;
+}
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .auth-emergency-cta:hover {
+  background: #331b24;
+}
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .onesafe-public-bar {
+  border-bottom-color: #30293a;
+}
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .nav-emergency {
+  color: #f3a1b2;
+}
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .nav-emergency:hover,
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .nav-emergency.nav-active {
+  background: #2b1922;
+  color: #fecdd6;
+}
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .help-card-button:hover {
+  border-color: #4b3a6d;
+  background: #20192d;
+}
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .assistant-lang-select select,
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .assistant-diagnostic-box,
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .emergency-coords {
+  border-color: #362e45;
+  background: #1a1524;
+  color: #e6dff2;
+}
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .settings-danger-zone {
+  border-color: #59303a;
+  background: #26161c;
+}
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .settings-danger-zone strong {
+  color: #f8b4c0;
+}
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .settings-danger-zone p {
+  color: #d9a5b0;
+}
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .emergency-contact-card,
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .emergency-location-card,
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .diag-card {
+  border-color: #30293a;
+  background: #15121c;
+}
+
+.assistant-mode.mode-mock {
+  background: #fff4e5;
+  color: #9a5700;
+  border: 1px solid #f2cf9e;
+}
+:is(.auth-standalone, .app-shell)[data-theme="dark"] .assistant-mode.mode-mock {
+  background: #2b2113;
+  color: #f4c686;
+  border-color: #5c4524;
+}
